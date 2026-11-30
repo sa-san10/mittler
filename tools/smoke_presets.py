@@ -48,6 +48,24 @@ with sync_playwright() as p:
         check(bool(c.get('profile')) and ((c.get('tts') or {}).get('gemini') or {}).get('voice') in ('Kore', 'Charon', 'Puck', None), f"性格・声（{((c.get('tts') or {}).get('gemini') or {}).get('voice')}）")
     pg.wait_for_selector(f'#assetPreview .pcell.have[data-preset="{a.id}"]', timeout=20000)
     check(True, '一覧で「入っている」になる')
+    # 画風（2026-11-30）：基本でない画風のチップを押すと、その画風の絵だけで <id>_<画風> として入る（プリセットが画風ごとの形のとき）
+    chips = pg.locator(f'#assetPreview .pcell[data-preset="{a.id}"] .pstyle')
+    keys = [chips.nth(i).get_attribute('data-style') for i in range(chips.count())]
+    other = next((k for k in keys if c and k != (c.get('from_preset') or {}).get('style', keys[0] if keys else '')), None)
+    if other:
+        pg.click(f'#assetPreview .pcell[data-preset="{a.id}"] .pstyle[data-style="{other}"]')
+        t0 = time.time(); c2 = None
+        while time.time() - t0 < 20:
+            d = json.loads(cf.read_text(encoding='utf-8')); c2 = next((x for x in d.get('characters', []) if x['id'] == f'{a.id}_{other}'), None)
+            if c2:
+                break
+            time.sleep(0.3)
+        imgs2 = [c2['image']] + list((c2.get('images') or {}).values()) if c2 else []
+        check(c2 is not None and (c2.get('from_preset') or {}).get('style') == other and all((root / x).is_file() for x in imgs2 if x)
+              and not set(imgs2) & set([c['image']] + list((c.get('images') or {}).values())),
+              f'画風のチップ（{other}）：その画風の絵だけで {a.id}_{other} として入る（{imgs2}）')
+    else:
+        check(True, f'画風のチップ：画風が 1 つだけ（{keys}）')
     pg.click('#assetTabs button[data-tab="chars"]')
     pg.wait_for_selector(f'#assetBody .char[data-char="{a.id}"]', timeout=20000)
     check(True, '「キャラ」タブに出る')

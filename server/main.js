@@ -24,6 +24,7 @@ Promise.resolve().then(() => start({ timeline, port: +opt('--port', 0), onQuit: 
   imageEngine: opt('--image-engine', ''), openaiImageModel: opt('--openai-image-model', ''), openaiImageQuality: opt('--openai-image-quality', ''),
   geminiImageModel: opt('--gemini-image-model', ''), geminiImageSize: opt('--gemini-image-size', ''),
   blenderPath: opt('--blender', ''),
+  pih3Dir: opt('--pih3-dir', ''),  // pi-H3（ローカルの動画生成）の置き場（無ければ環境変数 MITTLER_PIH3_DIR → 作者の PC の既定）
   cacheDir: opt('--cache-dir', ''),  // ためた絵などの置き場（無ければ環境変数 MITTLER_CACHE_DIR → 作品の work/）  // Blender の 3D の blender.exe（無ければ環境変数 MITTLER_BLENDER → 既定）
   bakeJobs: opt('--bake-jobs', ''),  // 裏で先に描く並列の数（空＝自動、0＝裏で描かない）
   lang: opt('--lang', ''),  // 画面の言葉（en・ja）。付けなければ既定（英語。編集画面が覚えた言葉があればそれ）

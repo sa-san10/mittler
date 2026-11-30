@@ -105,8 +105,12 @@
     bindHead(el, c); bindNums(el, c, ['start', 'dur', 'in', 'gain', 'fade_in', 'fade_out']); bindCurves(el, c);
     el.querySelector('[data-k="character"]').onchange = ev => change(() => { c.character = ev.target.value; });
     el.querySelector('[data-k="engine"]').onchange = ev => change(() => { c.engine = ev.target.value; });
-    // 生成のあとの速さ（空＝キャラ設定の tts.tempo か 1。次に生成したテイクから効く。editor/ops.js の ttsTempo）
-    el.querySelector('[data-k="tempo"]').onchange = ev => change(() => { const v = parseFloat(ev.target.value); if (ev.target.value === '' || !isFinite(v)) delete c.tempo; else c.tempo = Math.max(0.5, Math.min(2, v)); }, { keepForm: true });
+    // 生成のあとの速さ（空＝キャラ設定の tts.tempo か 1。editor/ops.js の ttsTempo）。次に生成するテイクに使い、
+    // 選んでいるテイクにも、元の音（raw）からその場でかけ直す（作り直さないので演技は同じ・1 や空に戻せば元の速さ。2026-11-29）
+    el.querySelector('[data-k="tempo"]').onchange = ev => {
+      change(() => { const v = parseFloat(ev.target.value); if (ev.target.value === '' || !isFinite(v)) delete c.tempo; else c.tempo = Math.max(0.5, Math.min(2, v)); }, { keepForm: true });
+      retempoActive(c);
+    };
     el.querySelector('[data-k="text"]').onchange = ev => change(() => { c.text = ev.target.value; }, { keepForm: true });
     const ds = el.querySelector('[data-k="delivery_style"]');
     if (ds) ds.onchange = ev => change(() => { const v = ev.target.value.trim(); if (v) c.delivery_style = v; else delete c.delivery_style; }, { keepForm: true });
@@ -125,6 +129,25 @@
     if (B.cur === c.id) { $('ttsGen').disabled = true; $('ttsMsg').textContent = $t('tts.batchBusy'); }
   }
   const engineOf = c => OPS.ttsEngine(c, chars());
+  // 選んでいるテイクの速さを、欄の速さに（元の音 raw から。サーバーの /api/tts/tempo → editor/ops.js の ttsApplyTempo）。元の音の無い前のテイクは、作り直すと効く
+  async function retempoActive(c) {
+    const k = (c.takes || []).find(x => x.id === c.activeTake); if (!k) return;
+    const tp = OPS.ttsTempo(c, chars()), msg = () => $('ttsMsg');
+    if (Math.abs((+k.tempo || 1) - tp) < 1e-6) return;
+    if (!k.raw) { if (msg()) msg().textContent = $t('tts.tempoNoRaw'); setStatus($L('tts.tempoNoRaw'), 'warn'); return; }
+    if (msg()) msg().textContent = $t('tts.tempoWorking');
+    try {
+      const r = await api('/api/tts/tempo', { method: 'POST', body: JSON.stringify({ raw: k.raw, tempo: tp }), headers: { 'Content-Type': 'application/json' } });
+      const j = await r.json(); if (!j.ok) throw new Error(j.error || r.status);
+      const f = findClip(c.id); if (!f) return;
+      change(() => { OPS.ttsApplyTempo(f.clip, k.id, j); }, { keepForm: S.sel !== c.id });
+      if (msg()) msg().textContent = '';
+      const ov = OPS.ttsOverlaps(S.tl).get(c.id), o = ov && findClip(ov);
+      const done = $L('tts.tempoApplied', { id: k.id, t: tp, sec: (+j.dur).toFixed(2) });
+      setStatus(o ? $LJ(done, $L('tts.overlapTail', { other: clipLabel(o.clip) })) : done, o ? 'warn' : 'ok');
+      preview(rootUrl(j.src));
+    } catch (err) { if (msg()) msg().textContent = $t('tts.failShort', { err: err.message }); setStatus($L('tts.tempoFail', { err: err.message }), 'bad'); }
+  }
   // 1本生成して新しいテイクにする（選んでいるテイクもそれにする）。失敗は投げる。消されたクリップなら null
   // 頼みの中身（このシーンの演技 delivery_style は Gemini のスタイルのあとに「 / 」でつなぐ）とテイクの入れ方は editor/ops.js（API の tts と同じ）
   async function genOne(c) {

@@ -58,8 +58,9 @@ function setStatus(msg, level, opts) {
 function paintStatus() {
   const el = $('status'), s = String(S.status.msg); el.textContent = s; el.title = s; el.dataset.level = S.status.level;
   if (S.status.level === 'act') { el.tabIndex = 0; el.setAttribute('role', 'button'); } else { el.removeAttribute('tabindex'); el.setAttribute('role', 'status'); }
-  const isErr = S.status.level === 'bad' || S.status.level === 'warn';  // 注意・失敗は押すと全文とログの窓（openLogPanel）
-  el.classList.toggle('clickLog', isErr); if (isErr) { el.title = s + '\n\n' + $t('lg.tip'); el.tabIndex = 0; el.setAttribute('role', 'button'); }
+  // 知らせは、押せる知らせ（act）のほかは、どれも押すと全文とログの窓（openLogPanel）。前は注意・失敗だけだった（2026-11-29）
+  const toLog = !!s && S.status.level !== 'act';
+  el.classList.toggle('clickLog', toLog); if (toLog) { el.title = s + '\n\n' + $t('lg.tip'); el.tabIndex = 0; el.setAttribute('role', 'button'); }
 }
 // 今の知らせが、この鍵（$L の鍵。前の頭の一致）か
 const statusIs = (...keys) => keys.some(k => S.statusKey === k || S.statusKey.startsWith(k + '.'));
@@ -259,6 +260,18 @@ function setPlaying(on) {
       };
       S.proxyWatch = setTimeout(watch, 250);
     } else proxyFail(v.error ? $L('pf.unreadable', { code: v.error.code }) : $L('pf.none'));
+    if (S.cachePlay) {
+      // ためた絵で流すときは、最初の絵を読み込んでから時計と音を動かす（editor/cacheplay.js の prime。最大 1.5 秒）
+      const gen = S.playGen = (S.playGen || 0) + 1, t0 = S.t;
+      MITTLER_CACHE.show(t0);
+      MITTLER_CACHE.prime(t0).then(() => {
+        if (!S.playing || !S.cachePlay || S.playGen !== gen) return;  // 待っている間に止めた・もう一度押した
+        S.clock = { t0, at: performance.now() };
+        if (ownAudio) window.MITTLER_AUDIO.start(t0);
+        requestAnimationFrame(tick);
+      });
+      return;
+    }
     if (ownAudio) window.MITTLER_AUDIO.start(S.t);
     requestAnimationFrame(tick);
   }
@@ -1286,8 +1299,10 @@ $('status').addEventListener('click', async () => {
   try { await api('/api/reveal', { method: 'POST', body: JSON.stringify({ path: S.lastStill }), headers: { 'Content-Type': 'application/json' } }); } catch (e) { }
 });
 // 押せる知らせ（「ここを押すと…」。ボタンの形で出る）は、キーボードでも押せる（Tab で移って Enter・Space）
-$('status').addEventListener('click', () => { const l = $('status').dataset.level; if (l === 'bad' || l === 'warn') openLogPanel(); });
-// 知らせとログの窓（上のバーの注意・失敗を押すと出る）：今の知らせの全文と、
+$('status').addEventListener('click', () => { if ($('status').dataset.level !== 'act') openLogPanel(); });
+// 上のバーのログのボタン：知らせが出ていなくても、いつでも知らせとログの窓を開く（2026-11-29）
+$('logBtn').addEventListener('click', () => openLogPanel());
+// 知らせとログの窓（上のバーの知らせ・ログのボタンを押すと出る）：今の知らせの全文と、
 // 編集画面の最近の記録（動画の読み込み・描画・保存などの失敗）を、選んでコピーできる形で出す。「コピー」で全部をクリップボードに
 function openLogPanel() {
   let box = $('logPanel');
@@ -1311,7 +1326,7 @@ function openLogPanel() {
   box.querySelector('.lgLog').textContent = S.logBuf.length ? S.logBuf.join('\n') : $t('lg.empty');
   box.hidden = false; const lg = box.querySelector('.lgLog'); lg.scrollTop = lg.scrollHeight;
 }
-$('status').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && ['act', 'bad', 'warn'].includes($('status').dataset.level)) { e.preventDefault(); e.stopPropagation(); $('status').click(); } });
+$('status').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && $('status').textContent) { e.preventDefault(); e.stopPropagation(); $('status').click(); } });
 $('toEnd').addEventListener('click', () => { seek(dur()); const wr = $('lanesWrap'); wr.scrollLeft = Math.max(0, dur() * S.pps - wr.clientWidth + 80); });
 $('undo').addEventListener('click', undo);
 $('redo').addEventListener('click', redo);

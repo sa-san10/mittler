@@ -456,6 +456,10 @@ summary{cursor:pointer}
 .pcell:hover{border-color:var(--focus)}.pcell.have{opacity:.6}
 .pcell img{width:100%;aspect-ratio:1;object-fit:cover;object-position:top;border-radius:var(--r1);display:block;background:var(--sub-line)}
 .pcell b{display:block;font-size:var(--fs-s);margin-top:2px}.pcell span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 画風のチップ（2D・実写・90年代アニメ…。押した画風で作品に入れる） */
+.pcell .pstyles{display:flex;flex-wrap:wrap;gap:3px;justify-content:center;margin-top:3px;white-space:normal}
+.pcell .pstyle{font-size:var(--fs-xxs);padding:1px 6px;border:1px solid var(--line2);border-radius:999px;background:transparent;color:var(--text);cursor:pointer}
+.pcell .pstyle:hover{border-color:var(--focus)}.pcell .pstyle.have{opacity:.55}.pcell .pstyle small{color:var(--dim)}
 .pnoimg{aspect-ratio:1;display:flex;align-items:center;justify-content:center;background:var(--sub-line);border-radius:var(--r1)}
 
 /* ✂ カット編集の道具のバー（cutedit.js） */

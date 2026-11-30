@@ -3,6 +3,58 @@
 Notable changes to Mittler. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions before 0.9.0 were development builds used by the author and were not published; they are summarized here so the history of each feature is visible.
 
+## [0.9.8] (alpha) - 2026-11-30
+
+### Changed
+- Character presets are managed per art style (2D, live-action, 90s anime, … any number). "+ From preset" shows a chip per style; only that style's images are copied, and settings are the common ones with that style's overrides (profile, look, voice/acting, notes) on top. A second style of the same character is added as `<id>_<style>`. API: `preset-add <id> --style <style> [--as <id>]`. Presets in the old format still load as a single style.
+
+### Fixed
+- The preset list no longer disappears right after adding a character (the asset panel was redrawn by the file-change notice).
+
+## [0.9.7] (alpha) - 2026-11-29
+
+### Changed
+- The TTS "Speed (after)" box now re-applies the speed to the selected take right away, from the original audio, without regenerating (same performance, no TTS usage). Setting 1 or clearing it restores the original speed. New takes keep their pre-speed audio as `raw` (`assets/voice/<name>.raw.wav`); re-timed audio is saved under a new name (`<name>_s<speed×100>.wav`), never overwriting. Takes made before 0.9.7 have no `raw` and still need regenerating.
+
+### Added
+- API command `tts-tempo <line> <speed|default>` (same as the box).
+
+## [0.9.6] (alpha) - 2026-11-29
+
+### Added
+- A "Log" button (scroll icon) in the top bar opens the messages-and-log window at any time. Any message in the top bar can now be clicked to open it (before, only warnings and errors).
+
+### Fixed
+- Playing from cached frames no longer stutters at the start: the first 0.5 s of frames are loaded before the clock and audio start.
+
+## [0.9.5] (alpha) - 2026-11-29
+
+### Changed
+- "Send to AI" after drawing on the screen no longer opens the Claude Code extension. Set `mittler.annotate.focusClaudeCode` to `true` to get the old behavior.
+
+## [0.9.4] (alpha) - 2026-11-29
+
+### Added
+- Project default video engine `settings.video_engine` (like `settings.image_engine`): used when a plan clip has no `video.engine` and for new plan clips in the editor.
+- The project's `.mittler/env.json` now has `pih3_dir` (empty when pi-H3 is not found on this PC), so agents know pi-H3 is available.
+- The AI guide, the root and project-template `AGENTS.md`, the MV guide, the expression list and the API help now tell agents about pi-H3 from the start: ask H3 or pi-H3 in the first question and write the answer to `settings.video_engine`; pi-H3 needs no manual approval button, so agents may run `api video` themselves within the approved usage.
+
+## [0.9.3] (alpha) - 2026-11-29
+
+### Changed
+- pi-H3 is now treated as a local H3 fl2va: engine `pih3-fl2va` (the 0.9.2 id `pih3-t2v` still works) accepts start and end images and follows the same job rules as H3 fl2va (prompt assembly, 17k+5 frames with both images, seed, overrides in `video.h3`). Portrait and other aspect ratios are supported. Defaults are 768p, 4 steps, dense attention (draft: 480p, 2 steps, spark). The shared length and prompt rules live in `tools/h3_jobs.py` (`fl2v_frames`, `plain_prompt`); H3 results are unchanged.
+
+### Fixed
+- 0.9.2 said pi-H3 could not use start/end images. It can; only its bundled command-line request is text-only.
+
+## [0.9.2] (alpha) - 2026-11-29
+
+### Added
+- Video engine `pih3-t2v` for pi-H3, a local text-to-video (with stereo sound) generator running on the same PC (`tools/pih3_jobs.py`, setting `mittler.pih3.dir`). Landscape only, 4–15 s, no start/end images or voice reference. See `docs/生成エンジン.md`.
+
+### Changed
+- The engine/adapter mechanism (how to add an engine, Codex and pi-H3 rules) moved from `docs/H3受け渡し契約.md` to the new `docs/生成エンジン.md`; the H3 document now covers only H3. Test with `tools/smoke_pih3.py` (fake client).
+
 ## [0.9.1] (alpha) - 2026-11-26
 
 ### Changed

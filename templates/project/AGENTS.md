@@ -11,10 +11,10 @@ Mittler の `docs/MVを作る（AI用）.md`（Mittler の場所は `.mittler/en
 
 **最優先で AI 用ガイド（`.mittler/guide.md`）の 0「作品づくりの進め方」**に従います（この手順が最も重要です）。
 
-- **⓪ 事前確認**：最初に「プランができたら見せて OK をもらうか、そのまま進めてよいか」をユーザーに確認し（そのまま進める場合は使用量もここで確認）、回答を `work/research.md` の冒頭に書いてその方針どおりに進めます。画像生成を使う場合は、同じ最初の質問で「Codex か OpenAI か Nano Banana か」も聞き、回答をタイムラインの `settings.image_engine`（作品の既定）に書き込みます。ほかのエンジンも呼び出せるため、生成と修正で向き不向きに合わせて使い分けて構いません。
+- **⓪ 事前確認**：最初に「プランができたら見せて OK をもらうか、そのまま進めてよいか」をユーザーに確認し（そのまま進める場合は使用量もここで確認）、回答を `work/research.md` の冒頭に書いてその方針どおりに進めます。画像生成を使う場合は、同じ最初の質問で「Codex か OpenAI か Nano Banana か」も聞き、回答をタイムラインの `settings.image_engine`（作品の既定）に書き込みます。ほかのエンジンも呼び出せるため、生成と修正で向き不向きに合わせて使い分けて構いません。動画化を使い、`.mittler/env.json` の `pih3_dir` が空でなければ（この PC で pi-H3 が使える）、同じ質問で「動画は H3（Colab）か pi-H3（この PC・速い）か」も聞き、回答を `settings.video_engine`（`h3-fl2va`・`pih3-fl2va`）に書き込みます（AI 用ガイドの 0 と 7.52）。
 - **① プラン立案**：Mittler の `docs/表現の一覧.md` をすべて読んで機能を研究し、見せ場を決め、1 つの表現ごとに複数案・組み合わせを検討して試作・比較します。計画と概算の使用量をユーザーに見せて OK をもらいます（OK の範囲内は自由に使用して構いません）。
 - **② 動画の骨格作成（AI 自走）**：画像生成と動画化予定の配置まで含めて骨格を組み上げます。生成を依頼する前に下準備をすべて終えておきます。
-- **③ 動画・楽曲の生成と採用**：H3 の動画と Suno の曲の生成・採用をユーザーと一緒に進めます。
+- **③ 動画・楽曲の生成と採用**：H3 の動画と Suno の曲の生成・採用をユーザーと一緒に進めます。pi-H3（`pih3-fl2va`）の動画は人の許可ボタンが要らないので、使用量の OK の範囲で AI が `python .mittler/api.py . video <予定>` で頼んで進めて構いません。
 - **④ 細部の作り込み**：音ハメ・リリック演出・人物の切り抜き・生成動画の加工を、画面で確認しながら緻密に仕上げます。
 - **⑤ 最終調整**：ユーザーと一緒に最後の調整を行います。
 
@@ -58,11 +58,12 @@ Mittler の `docs/MVを作る（AI用）.md`（Mittler の場所は `.mittler/en
 | 依頼内容 | やり方・方針 |
 |---|---|
 | 絵を確かめる | この作品のフォルダで `python .mittler/engine.py stills {{TIMELINE}} --at <秒> --out work/stills`（この PC の描画用 Python で `python -m mittler` を実行する中継）を動かして絵を確認する |
-| 編集画面のボタン操作（Suno の採用と H3 の生成を除くすべて） | `python .mittler/api.py . <コマンド>`（ボタンと同一の計算。一覧は AI 用ガイドの 7.53 または `-h`） |
+| 編集画面のボタン操作（Suno の採用と H3 の生成＝Colab の許可ボタンを除くすべて。pi-H3 の生成は頼める） | `python .mittler/api.py . <コマンド>`（ボタンと同一の計算。一覧は AI 用ガイドの 7.53 または `-h`） |
 | セリフの声を作る・一括生成・速度調整 | `python .mittler/api.py . tts <セリフ> [--tempo 1.15]`・`tts-all --wait`（本文と演技は先にタイムラインへ記述。演技タグは Mittler の `docs/GeminiTTSの演技タグ.md`） |
 | セリフから字幕を作成 | `python .mittler/api.py . subs-from-lines` |
 | 書き出し・マスター・1 コマを PNG 保存 | `python .mittler/api.py . export --wait`（下書きは `--step 2`）・`master --wait`・`still --at <秒>` |
 | H3 の動画化プロンプト | **1 本は 2〜6 秒に区切る**（長いと生成時間が急増するため、6 秒を超えるカットはクリップを分割）。**基本は開始フレームのみ**（`end_frame` は空。依頼されたときや絵でつなぐときだけ指定）。英語で「開始フレームの説明 → `Acting, beat by beat` に `0.000-0.350s:` のようにミリ秒単位で区切ったポーズと演出 → 動かないもの・カメラ・光・画風・禁止事項」の順に記述（詳細は Mittler の AI 用ガイド 7.52） |
+| pi-H3 で動画化（この PC のローカルの H3 fl2va） | `.mittler/env.json` の `pih3_dir` が空でなければ使える。予定の `video.engine` を `pih3-fl2va`（作品の既定は `settings.video_engine`）にして `python .mittler/api.py . video <予定>`（下書きは `--draft`、速い）。書き方・絵・長さは H3 fl2va と同じ、声は使えない（口パクは H3 の `h3-ref2va`）。人の許可ボタンが要らないので、使用量の OK の範囲で AI が頼んでテイクを見るまで進めてよい。音や音楽を決めたいときはプロンプトを 3 欄の形（`integrated_multimodal_description:`・`overall_soundscape:`・`non_diegetic_music:`）で書く。キューは共有（AI 用ガイド 7.52 の「pi-H3」） |
 | 動画化予定の絵の生成・テイク選択・採用 | `image <予定> start_frame`（エンジン優先順位は絵の欄の `engine`・`--engine` → 作品の `settings.image_engine`＝最初にユーザーへ聞いて決めた既定。未設定なら生成前に確認。修正に Nano Banana を使うなど他エンジンも指定可能。OpenAI は `--model gpt-image-2.5-flare` 等、Nano Banana は `--quality 4K` で解像度指定可。表現の一覧の 2.5）・`frame-take`・`video-take`・`adopt <予定>`・`adopt-all --latest` |
 | 音ハメ・動画の音・カット編集・カットの段 | `onbeat <映像>`・`video-audio <映像>`・`split`・`ripple`・`gaps`・`stretch`・`cut-split`・`cut-rename`・`cut-align` など |
 | 画面操作（再生・移動・選択・タブ・拡大・言語・ダイアログ） | `python .mittler/api.py . ui seek <秒>`・`ui select <クリップ> --seek`・`ui play`・`ui pane meta`・`ui open-export` など |

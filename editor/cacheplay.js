@@ -92,6 +92,21 @@
     return true;
   }
   function stopPlay() { C.imgs.clear(); }
+  // ▶ の前に、再生位置から先 PRIME_S 秒のためた絵を読み込んで（JPEG を絵にする decode まで）待つ（最大 PRIME_MS）。
+  // 待たずに時計と音を動かすと、先読みが追いつくまで最初のコマが前の絵のまま止まって見えた（2026-11-29）
+  const PRIME_S = 0.5, PRIME_MS = 1500;
+  function prime(t) {
+    if (!C.map) return Promise.resolve();
+    const { fps, n0, keys } = C.map, i = Math.round(t * fps) - n0, b = Math.min(keys.length, i + Math.max(1, Math.round(PRIME_S * fps)));
+    const ps = [];
+    for (let j = Math.max(0, i); j < Math.min(keys.length, i + PRELOAD); j++) {
+      if (!keys[j]) continue;
+      let im = C.imgs.get(j);
+      if (!im) { im = new Image(); im.src = url(keys[j]); C.imgs.set(j, im); }
+      if (j < b) ps.push(im.decode().catch(() => { }));
+    }
+    return Promise.race([Promise.all(ps), new Promise(ok => setTimeout(ok, PRIME_MS))]);
+  }
 
   // 「裏で描く」ボタン：入・切と、描いているあいだの進み具合
   function showBtn() {
@@ -119,7 +134,7 @@
 
   const prev = window.MITTLER_ON_CHANGE;
   window.MITTLER_ON_CHANGE = kinds => { if (prev) prev(kinds); C.lastInput = Date.now(); clearTimeout(C.timer); C.timer = setTimeout(refresh, 1500); };
-  window.MITTLER_CACHE = { refresh, drawBar, canPlay, show, stopPlay, setOff, state: () => ({ map: C.map, fresh: fresh(), bake: C.bake, off: C.off }) };
+  window.MITTLER_CACHE = { refresh, drawBar, canPlay, show, stopPlay, prime, setOff, state: () => ({ map: C.map, fresh: fresh(), bake: C.bake, off: C.off }) };
   if (window.MITTLER_I18N) MITTLER_I18N.onChange(() => { showBtn(); drawBar(); });  // 言葉を切り替えたら入れ直す
   showBtn();
   setTimeout(refresh, 1500);

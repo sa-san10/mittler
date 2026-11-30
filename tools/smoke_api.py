@@ -489,6 +489,27 @@ def main(work):
                 k = next(x for x in c1['takes'] if x['id'] == r1.get('take'))
                 check(r1.get('ok') and c1.get('tempo') == 1.5 and k.get('tempo') == 1.5 and abs(r1['dur'] - r0['dur'] / 1.5) < 0.03,
                       f"(e6) tts --tempo 1.5：クリップの tempo・テイクの tempo・長さ {r0.get('dur')} → {r1.get('dur')}")
+                # 6b. 速さを作り直さずに変える（2026-11-29）：元の音（raw）が残る・tts-tempo 1 で元の長さ・ファイルは上書きしない・欄からも同じ
+                src15 = k.get('src')
+                r2 = api(proj, 'tts-tempo', 'tts_1', '1')
+                tl = file_tl(); c1 = next(c for t in tl['tracks'] for c in t['clips'] if c['id'] == 'tts_1'); k2 = next(x for x in c1['takes'] if x['id'] == r1.get('take'))
+                check(r2.get('ok') and r2.get('retimed') and k2.get('raw') and k2['src'] == k2['raw'] and 'tempo' not in k2 and abs(c1['dur'] - r0['dur']) < 0.03
+                      and (proj / src15).exists() and c1.get('tempo') == 1,
+                      f"(e6b) tts-tempo 1：元の音に戻る（{k2.get('src')}・長さ {c1.get('dur')}・前の音 {src15} は残る）")
+                r3 = api(proj, 'tts-tempo', 'tts_1', '1.25')
+                tl = file_tl(); c1 = next(c for t in tl['tracks'] for c in t['clips'] if c['id'] == 'tts_1'); k3 = next(x for x in c1['takes'] if x['id'] == r1.get('take'))
+                check(r3.get('ok') and k3.get('tempo') == 1.25 and k3['src'].endswith('_s125.wav') and abs(c1['dur'] - r0['dur'] / 1.25) < 0.03,
+                      f"(e6b) tts-tempo 1.25：{k3.get('src')}・長さ {c1.get('dur')}")
+                # 欄から（編集画面）：選んで 1.5 に → 同じテイクが 1.5 に（作り直さない＝テイクの数は同じ）
+                n_takes = len(c1['takes'])
+                api(proj, 'ui', 'select', 'tts_1'); api(proj, 'ui', 'pane', 'clip')  # 前の確かめで右の欄が別のタブのことがある
+                pg.wait_for_selector('[data-k="tempo"]', timeout=10000)
+                pg.fill('[data-k="tempo"]', '1.5'); pg.press('[data-k="tempo"]', 'Tab')
+                pg.wait_for_function("() => { const c = MITTLER_EDITOR.tl.tracks.flatMap(t => t.clips).find(c => c.id === 'tts_1'); const k = c.takes.find(x => x.id === c.activeTake); return k && k.tempo === 1.5; }", timeout=30000)
+                pg.wait_for_function(SAVED, timeout=30000)
+                tl = file_tl(); c1 = next(c for t in tl['tracks'] for c in t['clips'] if c['id'] == 'tts_1'); k4 = next(x for x in c1['takes'] if x['id'] == c1['activeTake'])
+                check(len(c1['takes']) == n_takes and k4['src'].endswith('_s150.wav') and abs(c1['dur'] - r0['dur'] / 1.5) < 0.03,
+                      f"(e6b) 欄で 1.5：作り直さずに {k4.get('src')}・長さ {c1.get('dur')}・テイク {n_takes}")
                 ev("() => MITTLER_EDITOR.change(() => { const t = MITTLER_EDITOR.tl.tracks.find(x => x.kind === 'tts'); t.clips.find(c => c.id === 'tts_2').start = 1.2; })")
                 pg.wait_for_function(SAVED, timeout=30000)
                 ov = ev("() => !!document.querySelector('#laneList .clip.tts.overlap[data-id=\"tts_1\"] .ovl')")

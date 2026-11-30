@@ -24,6 +24,8 @@
   "config.codex.model.description": "動画化予定の画像を生成する Codex のモデル名です（ジョブ係に環境変数 MITTLER_CODEX_MODEL として渡されます）。空の場合は gpt-6.1-sol を使います。",
   "config.tools.python.description": "補助ツール（動画化予定のジョブ係・TTS・H3 アダプタ。標準ライブラリのみで動作）を実行する Python です。空の場合は PATH 上の python を使います。",
   "config.bake.jobs.description": "バックグラウンド先読み描画の並列プロセス数です。編集画面の砂時計ボタンで有効化すると（既定はオフ）、操作を止めて手を離したときに再生位置より先のコマを低優先度で描画し、作品の work/cache/frames/ にキャッシュします。空の場合は自動計算（CPU 論理プロセッサ数の半分マイナス 2 と空きメモリから決定）、0 の場合はバックグラウンド描画を行いません。",
+  "config.annotate.focusClaudeCode.description": "画面に書き込んで「AI に渡す」を押したとき、Claude Code の拡張（入力欄）を開いて前に出します。既定は開きません（書き込みは作品の .mittler/ に保存され、どの AI からも読めます）。",
+  "config.pih3.dir.description": "pi-H3（この PC で動かすローカルの H3 fl2va）のフォルダです（中に ai/pih3.py があるところ）。動画化のエンジン「pi-H3」で使います。空の場合は環境変数 MITTLER_PIH3_DIR を使います。",
   "config.blender.path.description": "Blender 3D エフェクトで使う blender.exe のパスです（描画プロセスに環境変数 MITTLER_BLENDER として渡されます）。空の場合は、環境変数 MITTLER_BLENDER → 既定の場所（この Mittler に設定があり、実際に存在すれば）→ PATH 上の blender の順で探します。",
   "config.cache.dir.description": "作り直せるためた絵（描いたコマ・マスター書き出しの中間・Blender の 3D の絵）の置き場です。空の場合は各作品の work/ に置きます。作品を Google ドライブ・OneDrive・Dropbox などで同期・バックアップしている場合に設定すると、何千枚ものためた絵が送られなくなります。作品ごとにサブフォルダを作ります。変えたらウィンドウを再読み込みしてください。",
   "config.master.esrgan.description": "マスター書き出しのアップスケールに使う Real-ESRGAN（ncnn-vulkan）の実行ファイルです。空の場合は既定の場所（この Mittler にあれば）を使います。無ければここにパスを指定してください。",

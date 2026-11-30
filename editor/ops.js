@@ -96,8 +96,18 @@
   function ttsAddTake(c, j, request, now) {
     const engine = request.engine;
     c.takes = c.takes || [];
-    c.takes.push(Object.assign({ id: j.id, src: j.src, dur: j.dur, engine, text: request.text, [engine]: request[engine] }, request.tempo ? { tempo: request.tempo } : {}, { created: now }));
+    // raw：速さを変える前の音（tools/tts_gen.py が残す。あとから速さを作り直さずに変えるとき＝ttsApplyTempo の元）
+    c.takes.push(Object.assign({ id: j.id, src: j.src, dur: j.dur, engine, text: request.text, [engine]: request[engine] }, request.tempo ? { tempo: request.tempo } : {}, j.raw ? { raw: j.raw } : {}, { created: now }));
     c.activeTake = j.id; c.in = 0; c.dur = +(+j.dur).toFixed(6);
+  }
+  // テイクの速さを、元の音からかけ直した音 j（{src, dur, tempo}。サーバーの /api/tts/tempo）にする（2026-11-29。作り直さないので演技は同じ）。
+  // 選んでいるテイクなら、クリップの長さもその音に。無ければ null
+  function ttsApplyTempo(c, takeId, j) {
+    const k = (c.takes || []).find(x => x.id === takeId); if (!k) return null;
+    k.src = j.src; k.dur = j.dur;
+    if (Math.abs((+j.tempo || 1) - 1) < 1e-6) delete k.tempo; else k.tempo = +j.tempo;
+    if (c.activeTake === k.id) { c.in = 0; c.dur = +(+j.dur).toFixed(6); }
+    return k;
   }
   // 同じ TTS のトラックで重なっているセリフ → Map(id → 重なっている相手の id)。声の長さでクリップが伸びて、次のセリフに重なったのを知らせる
   // （2026-11-14 使ってみた知らせ：「となりのセリフと重なっても知らせが無い」）。別のトラック（別のキャラ）との重なりは、掛け合いでわざと重ねることがあるので見ない
@@ -677,7 +687,7 @@
   }
 
   const api = { fmt, r6, isPts, findClip, allClips, onFrame, snapT, rT, durTo, normalizeTimes, contentEnd, finish,
-    GEMINI_MODELS, ttsEffective, ttsEngine, ttsRequest, ttsTempo, ttsAddTake, ttsSelectTake, ttsOverlaps, ttsLines, cleanLine, silentOnly, subLines, subsFromLines,
+    GEMINI_MODELS, ttsEffective, ttsEngine, ttsRequest, ttsTempo, ttsAddTake, ttsApplyTempo, ttsSelectTake, ttsOverlaps, ttsLines, cleanLine, silentOnly, subLines, subsFromLines,
     blankFrame, planFrameTake, planVideoTake, adoptDur, latestTake, pendingAdopt, adopt,
     audioTrackFor, audioClipFor, vaSrc, vaWhy, vaPlace, placeVideo,
     songBeats, clipBeats, AUTO_DEF, AUTO_FIELDS, ADV_KEYS, advOf, warpAutoOpts, warpAutoQuery, warpAutoApply,

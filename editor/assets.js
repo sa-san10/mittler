@@ -84,11 +84,13 @@
         <span class="txt"><b class="cname"${c.color ? ` style="--cc:${esc(c.color)}"` : ''}>${esc(c.name)}</b><br><small>${esc(c.id)}${$t('sep.list')}${esc((c.tts || {}).default_engine || 'gemini')}</small></span></div>`).join('')
         + `<div class="btns"><button id="charAdd">${$t('as.charAdd')}</button><button id="charPreset">${$t('as.charPreset')}</button></div>`;
     }
-    $('assetPreview').innerHTML = '';
+    $('assetPreview').innerHTML = ''; presetOpen = false;
   }
 
   // ---------- 選んだアセットの見る・置く ----------
-  function showPreview(html) { $('assetPreview').innerHTML = html; }
+  // presetOpen：今の見る欄がプリセットの一覧か（外の直しの知らせで描き直したあと、出し直すため）。ほかのものを出したら false
+  let presetOpen = false;
+  function showPreview(html) { presetOpen = false; $('assetPreview').innerHTML = html; }
   $('assetTabs').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.tab === '_reload') { load(); return; }
@@ -176,16 +178,30 @@
   async function showCharPresets() {
     let d; try { d = await (await fetch('/api/presets/characters', { cache: 'no-store' })).json(); } catch (e) { d = { characters: [], error: String(e) }; }
     if (!d.characters.length) { showPreview(`<div class="empty">${esc(d.error || $t('as.noPresets'))}</div>`); return; }
-    showPreview(`<div class="tdim">${esc($t('as.presetsHead', { dir: d.dir }))}</div><div class="pgrid">${d.characters.map(c => `
+    // 画風（2D・実写・90年代アニメ…）ごとに選んで入れる（2026-11-30）。絵は選んだ画風のものだけ、設定は共通＋画風の上書き（server.js の addCharPreset）。
+    // 小さい絵は、選んでいる画風のもの（チップにマウスを乗せると切りかわる）
+    const sts = c => (c.styles && c.styles.length ? c.styles : [{ key: c.default_style || 'default', label: '', variants: c.variants, thumb: c.thumb, voice: c.voice, in_project: c.in_project }]);
+    const thumbUrl = (c, k) => `/api/presets/thumb?id=${encodeURIComponent(c.id)}&style=${encodeURIComponent(k)}`;
+    showPreview(`<div class="tdim">${esc($t('as.presetsHead', { dir: d.dir }))}</div><div class="tdim">${esc($t('as.presetStyleHint'))}</div><div class="pgrid">${d.characters.map(c => `
       <div class="pcell${c.in_project ? ' have' : ''}" data-preset="${esc(c.id)}" title="${esc(c.profile)}${c.notes.length ? '\n\n' + esc(c.notes.join('\n')) : ''}">
-        ${c.thumb ? `<img loading="lazy" src="/api/presets/thumb?id=${encodeURIComponent(c.id)}">` : `<div class="pnoimg">${$t('as.noImage')}</div>`}<b class="cname"${c.color ? ` style="--cc:${esc(c.color)}"` : ''}>${esc(c.name)}</b>
-        <span>${esc(c.id)}${c.voice ? '・' + MITTLER_ICON('mic') + esc(c.voice) : ''}${c.variants.length ? esc($t('as.variantsN', { n: c.variants.length })) : ''}${c.in_project ? esc($t('as.inProject')) : ''}</span></div>`).join('')}</div>`);
-    $('assetPreview').querySelectorAll('.pcell').forEach(el => el.onclick = async () => {
-      const id = el.dataset.preset, have = el.classList.contains('have');
-      if (have && !confirm($t('as.presetOverwrite'))) return;
-      const r = await (await api('/api/presets/characters/add', { method: 'POST', body: JSON.stringify({ id, overwrite: have }), headers: { 'Content-Type': 'application/json' } })).json();
+        ${c.thumb ? `<img loading="lazy" src="${thumbUrl(c, c.default_style || 'default')}">` : `<div class="pnoimg">${$t('as.noImage')}</div>`}<b class="cname"${c.color ? ` style="--cc:${esc(c.color)}"` : ''}>${esc(c.name)}</b>
+        <span>${esc(c.id)}${c.voice ? '・' + MITTLER_ICON('mic') + esc(c.voice) : ''}${c.in_project ? esc($t('as.inProject')) : ''}</span>
+        <span class="pstyles">${sts(c).map(s => `<button type="button" class="pstyle${s.in_project ? ' have' : ''}" data-style="${esc(s.key)}" data-thumb="${s.thumb ? 1 : ''}"
+          title="${esc($t('as.presetStyleTip', { style: s.label || s.key, n: (s.variants || []).length }))}${s.voice ? '\n' + esc($t('as.presetStyleVoice', { v: s.voice })) : ''}">${esc(s.label || s.key)}${(s.variants || []).length ? ` <small>+${s.variants.length}</small>` : ''}</button>`).join('')}</span></div>`).join('')}</div>`);
+    const add = async (c, style) => {
+      const s = sts(c).find(x => x.key === style) || {};
+      let overwrite = false;
+      if (s.in_project) { if (!confirm($t('as.presetOverwrite'))) return; overwrite = true; }
+      const r = await (await api('/api/presets/characters/add', { method: 'POST', body: JSON.stringify({ id: c.id, style, overwrite }), headers: { 'Content-Type': 'application/json' } })).json();
       if (r.ok) setStatus($L('as.presetAdded', { name: r.name })); else setStatus($L('as.presetFailed', { err: r.error }));
-      if (r.ok) { await loadChars(); load(); showCharPresets(); }
+      // 素材の一覧を読み直してから、プリセットの一覧を出し直す（前は同時に走り、読み直しが後に終わるとプリセットの一覧が消えた）
+      if (r.ok) { await loadChars(); await load(); showCharPresets(); }
+    };
+    presetOpen = true;
+    $('assetPreview').querySelectorAll('.pcell').forEach(el => {
+      const c = d.characters.find(x => x.id === el.dataset.preset);
+      el.onclick = e => { const b = e.target.closest('.pstyle'); add(c, b ? b.dataset.style : (c.default_style || sts(c)[0].key)); };
+      el.querySelectorAll('.pstyle').forEach(b => b.onmouseenter = () => { const im = el.querySelector('img'); if (im && b.dataset.thumb) im.src = thumbUrl(c, b.dataset.style); });
     });
   }
 
@@ -254,7 +270,7 @@
   $('assetToggle').addEventListener('click', () => setOpen($('assets').hidden));
   window.MITTLER_ASSETS = { load, render, setOpen, onEdit: () => { if (tab === 'lines') render(); } };
   const prevChange = window.MITTLER_ON_CHANGE;
-  window.MITTLER_ON_CHANGE = kinds => { if (prevChange) prevChange(kinds); if (kinds.includes('asset') || kinds.includes('characters') || kinds.includes('timeline')) load(); };
+  window.MITTLER_ON_CHANGE = kinds => { if (prevChange) prevChange(kinds); if (kinds.includes('asset') || kinds.includes('characters') || kinds.includes('timeline')) { const po = presetOpen && tab === 'chars'; load().then(() => { if (po) showCharPresets(); }); } };
   // 言葉を切り替えたら、タブと一覧を作り直す（開いていた見る・置くの欄は閉じる）
   MITTLER_I18N.onChange(() => { if ($('assetTabs').dataset.built) buildTabs(); render(); });
 })();

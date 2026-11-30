@@ -1,5 +1,5 @@
 """Mittler の「絵の生成」（🎬 の開始・終了の絵）の Codex のアダプタ：Codex の決まりは全部ここ（サーバーの server.js は持たない）。
-H3 のアダプタ（tools/h3_jobs.py）と同じ形。エンジンとアダプタの対応表は tools/engines.json（エンジンの足し方は docs/H3受け渡し契約.md の「エンジンを足すには」）。
+H3 のアダプタ（tools/h3_jobs.py）と同じ形。エンジンとアダプタの対応表は tools/engines.json（エンジンの一覧と足し方は docs/生成エンジン.md）。
 - build：ジョブを作るとき、編集画面のサーバー（server.js の createJob）が呼ぶ。
     python tools/codex_jobs.py build  < エンジンに依らない依頼の JSON  → 1行の JSON {ok, image, sent, warnings, sidecars} か {ok: false, error}
   Codex の決まり（参照画像は5枚まで・画面の大きさの行を足す・作品ごとの Codex のセッション）を当てて、ジョブの image・sent を組み立てる。

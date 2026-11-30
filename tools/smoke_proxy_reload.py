@@ -70,6 +70,10 @@ try:
         clip = pg.evaluate('navigator.clipboard.readText()')
         check(us in ('text', 'auto') and '再生用の動画を再生できません' in clip, f'2 選べる（{us}）・コピーで全文と記録がクリップボードに')
         pg.click('#logPanel [data-lg=close]')
+        # 上のバーのログのボタン：知らせが無くても、いつでも同じ窓が開く（2026-11-29）
+        pg.click('#logBtn'); pg.wait_for_selector('#logPanel:not([hidden])', timeout=5000)
+        check('再生用の動画を使わずに再生' in pg.inner_text('#logPanel .lgLog'), '2 上のバーのログのボタンでも、知らせとログの窓が開く')
+        pg.click('#logPanel [data-lg=close]')
         pg.click('#play'); time.sleep(0.5)  # 止める
         tmp = pdir / 'clip.webm.new'
         tmp.write_bytes(good.read_bytes()); os.replace(tmp, pdir / 'clip.webm')  # 作り終わって置きかわった

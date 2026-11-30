@@ -34,6 +34,8 @@ module.exports = {
   // Blender の 3D（effects_lib/common/blender3d.py）で使う blender.exe。PC の設定 mittler.blender.path（単体は --blender）→ 環境変数 MITTLER_BLENDER → これ（あれば）→ PATH の blender。
   // 描くプロセスには環境変数 MITTLER_BLENDER で渡す（Python の側の既定は pyengine/mittler/blender.py の BLENDER_DEFAULT。同じ値）
   blenderPath: AUTHOR.blenderPath || '',
+  // pi-H3（この PC のローカルの H3 fl2va。エンジン pih3-fl2va）のフォルダ。PC の設定 mittler.pih3.dir（単体は --pih3-dir）→ 環境変数 MITTLER_PIH3_DIR → これ（ai/pih3.py があれば）
+  pih3Dir: AUTHOR.pih3Dir || '',
   // 🏆 マスター書き出し（機能追加案03 v2：4K キャンバスでエフェクトも描く・ネイティブ 60fps）。PC の設定 mittler.master.* → これ。
   // 同じ値は単体の mittler master の既定（pyengine/mittler/master.py の DEFAULTS）にもある。道具の exe は空なら「設定で指定」
   master: {

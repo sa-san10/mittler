@@ -108,6 +108,24 @@ def places():
     return mydrive, h3
 
 
+def fl2v_frames(dur, both):
+    """動画のコマ数（H3 の決まり。pi-H3 のアダプタも使う）：クリップの長さ×24（最低 5 コマ）。開始と終了の絵が両方あれば 17k+5 コマにそろえる
+    → (コマ数, 17k+5 にそろえて変わったか)"""
+    frames = max(MIN_FRAMES, js_round(dur * FPS))
+    if not both:
+        return frames, False
+    k = max(1, js_round((frames - FL2V_BASE) / FL2V_STEP))
+    f2 = FL2V_STEP * k + FL2V_BASE
+    return f2, f2 != frames
+
+
+def plain_prompt(body, ok):
+    """H3 のプロンプト（6節の形でないとき。pi-H3 のアダプタも使う）：本文＋キャラの外見＋画風（H3 には開始・終了の絵しか渡らないので、参照画像の番号は書かない）"""
+    extra = [f"{im.get('alias')}：{im['text']}" for im in ok if im.get('kind') == 'char' and im.get('text')]
+    styles = [im.get('text') or '' for im in ok if im.get('kind') == 'style']
+    return '\n\n'.join(x for x in [body, '人物：\n' + '\n'.join(extra) if extra else '', '\n\n'.join(styles)] if x)
+
+
 def build(q):
     """エンジンに依らない依頼（サーバーが参照を開いたもの）→ H3 のジョブの video・sent と warnings。頼めなければ Refuse。
     q：{engine, body（@import を除いた本文）, imports（server/plan_refs.js の resolve の imports。絵には image_abs）,
@@ -148,17 +166,11 @@ def build(q):
         ref_images = [im['image_abs'] for im in ok if im.get('image') and im.get('kind') != 'frame']
         if len(ref_images) > REF2VA_MAX_REFS:
             raise Refuse(t('py.h3.maxRefs', n=REF2VA_MAX_REFS + 1))
-    frames = max(MIN_FRAMES, js_round(q['dur'] * FPS))
-    if start and end and engine != 'h3-ref2va':  # FL2V は 17k+5 フレームにしないと速さが変わる（H3 の決まり）
-        k = max(1, js_round((frames - FL2V_BASE) / FL2V_STEP))
-        f2 = FL2V_STEP * k + FL2V_BASE
-        if f2 != frames:
-            warnings.append(t('py.h3.len17', s=js_fixed(f2 / FPS, 3), f=f2))
-        frames = f2
+    # FL2V は 17k+5 フレームにしないと速さが変わる（H3 の決まり）
+    frames, changed = fl2v_frames(q['dur'], bool(start and end and engine != 'h3-ref2va'))
+    if changed:
+        warnings.append(t('py.h3.len17', s=js_fixed(frames / FPS, 3), f=frames))
     seconds = js_num(js_fixed(frames / FPS, 3))
-    # H3 のプロンプト：本文＋キャラの外見＋画風（H3 には開始・終了の絵しか渡らないので、参照画像の番号は書かない）
-    extra = [f"{im.get('alias')}：{im['text']}" for im in ok if im.get('kind') == 'char' and im.get('text')]
-    styles = [im.get('text') or '' for im in ok if im.get('kind') == 'style']
     # 6節の形（subject_definitions: …。ref2va の成功例の型）で書いてあれば、そのまま送る：自前の前置き（<Picture>・<Audio 1> の行）や
     # キャラの外見・画風を足すと、(S1) の決め方と食い違う（2026-10-26。口パクの失敗が続いた）
     six = bool(SIX_SECTIONS.search(body))
@@ -166,7 +178,7 @@ def build(q):
         warnings.append(t('py.h3.six'))
         prompt = body
     else:
-        prompt = '\n\n'.join(x for x in [body, '人物：\n' + '\n'.join(extra) if extra else '', '\n\n'.join(styles)] if x)
+        prompt = plain_prompt(body, ok)
     if engine == 'h3-ref2va' and not six:  # ref2va：<Picture N> で参照を名指しする（H3 のプロンプトの型）
         pics = ['<Picture 1> is the exact first frame.'] + [f"<Picture {i + 2}> is {im.get('alias')}（参照）." for i, im in
                                                              enumerate(x for x in ok if x.get('image') and x.get('kind') != 'frame')]

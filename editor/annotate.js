@@ -1,7 +1,7 @@
 // Mittler 編集画面：✏️ 書き込み（止めた画面にペンで描いて、その画像を横の Claude Code に渡す。
 // 渡すのは画像だけ：どのみち Claude Code に話しかけるので、文章の欄は無し）。
 // 「AI に渡す」（Claude Code ならフックが添える・ほかの AI には、クリップボードにコピーした文を貼る。state.json の annotations_pending にも載る）→ サーバーの /api/annotate が作品の状態フォルダ（.mittler。前からの作品は .claude-cut）の annotations/<id>/ に after.jpg（書き込んだ画面）・before.jpg（書き込み前）・
-// annotation.json（時刻・その時刻のクリップ・線の範囲）を置き、VS Code の中なら拡張が Claude Code の入力欄にフォーカスする。
+// annotation.json（時刻・その時刻のクリップ・線の範囲）を置き、VS Code の中で設定 mittler.annotate.focusClaudeCode が true なら、拡張が Claude Code の入力欄にフォーカスする（既定は開かない）。
 // 次に Claude Code に話しかけると、フック（tools/mittler_state.py）がまだ渡していない書き込みの画像を添える（1回添えたら delivered にする）。
 // 画面の言葉は辞書の an.*。言葉を切り替えたら、道具の帯・ボタン・縮小を作り直す
 'use strict';

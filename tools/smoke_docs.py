@@ -161,7 +161,7 @@ def main():
                     if not any(c in fileset or c.rstrip('/') + '/' in dirset for c in cands):
                         bad['PATH'].append(f'{at} → {tok}')
             # SETTING
-            for m in re.finditer(r'\b(mittler|claudeCut)\.([A-Za-z]+(?:\.[A-Za-z]+)*)(\.\*|\*)?', line):
+            for m in re.finditer(r'\b(mittler|claudeCut)\.([A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z][A-Za-z0-9]*)*)(\.\*|\*)?', line):
                 name, first = f'{m.group(1)}.{m.group(2)}', m.group(2).split('.')[0]
                 if first in ('cmd', 'vsix', 'py', 'js', 'md', 'json', 'exe', 'cut', 'lib', 'helpers', 'onbeat', 'names', 'analyze') or line[m.start() - 1:m.start()] in ('/', '\\', '-', '_'):
                     continue

@@ -25,6 +25,13 @@ function about() {
   return { dir: ROOT, version, kind, commit };
 }
 
+// pi-H3 のフォルダ（サーバーから渡されないとき＝新しい作品を作ったとき）：環境変数 MITTLER_PIH3_DIR → 既定（server/defaults.js の pih3Dir）。ai/pih3.py があるものだけ
+function findPih3() {
+  let def = '';
+  try { def = require('./defaults').pih3Dir || ''; } catch (e) { }
+  return [NAMES.env('PIH3_DIR'), def].find(d => d && fs.existsSync(path.join(d, 'ai', 'pih3.py'))) || '';
+}
+
 // 中身が違うときだけ書く（一時ファイルに書いて置きかえ）
 function put(file, text) {
   try { if (fs.readFileSync(file, 'utf8') === text) return false; } catch (e) { }
@@ -32,7 +39,7 @@ function put(file, text) {
   return true;
 }
 
-// project：作品のフォルダ。o：{ stateName（無ければ names.js の決まり）, renderPython, ffmpegDir, blender, language, by（'server'・'new_project'） }
+// project：作品のフォルダ。o：{ stateName（無ければ names.js の決まり）, renderPython, ffmpegDir, blender, pih3, language, by（'server'・'new_project'） }
 // → { dir: 状態フォルダ, written: [書いたファイルの名前] }
 function write(project, o = {}) {
   const stateName = o.stateName || NAMES.stateDirName(project);
@@ -45,6 +52,7 @@ function write(project, o = {}) {
     mittler_dir: a.dir, mittler_version: a.version, mittler_kind: a.kind,  // kind：vsix（配布版の拡張）・dev（リポジトリを読む開発版）
     docs_dir: path.join(a.dir, 'docs'), tools_dir: path.join(a.dir, 'tools'), pyengine_dir: path.join(a.dir, 'pyengine'),
     guide: `${stateName}/guide.md`, render_python: s(o.renderPython), ffmpeg_dir: s(o.ffmpegDir), cache_dir: s(process.env.MITTLER_CACHE_DIR), blender: s(o.blender), language: s(o.language),
+    pih3_dir: s(o.pih3 !== undefined ? o.pih3 : findPih3()),  // pi-H3（この PC のローカルの H3 fl2va。動画化のエンジン pih3-fl2va）のフォルダ。空ならこの PC では使えない（AI 用ガイドの 7.52）
     commands: {
       hook: `python ${stateName}/hook.py`,
       api: `python ${stateName}/api.py . <コマンド>`,

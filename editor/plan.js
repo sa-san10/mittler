@@ -1,7 +1,7 @@
 // Mittler 編集画面：動画化予定（🎬 kind "plan"）のクリップ。media.js・assets.js のあとに読む。形は docs/タイムライン形式.md の plan、H3 との受け渡しは docs/H3受け渡し契約.md。
 // クリップ：{type:'plan', start, dur, label,
 //   start_frame:{src, prompt, takes:[{id, src, engine, sent, created}], activeTake}, end_frame:{同じ},
-//   video:{prompt, engine:'h3-fl2va'|'h3-ref2va', takes:[{id, src, dur, engine, sent, created}], activeTake, adopted}}
+//   video:{prompt, engine:'h3-fl2va'|'h3-ref2va'|'pih3-fl2va'（pi-H3 も上書きは h3:{resolution, steps, attention, seed}）, takes:[{id, src, dur, engine, sent, created}], activeTake, adopted}}
 // いまは第1段階：置く・開始と終了の絵を選ぶ・プロンプトを書く・仮のプレビュー（スタート→エンドの絵）。生成（絵・動画）は次の段階。
 // プロンプトの参照は CSS の @import 風（案A）：@import char(kurochan) as クロ; / image("assets/…") / frame(clip, end) / style(名前) / audio(…)（動画だけ）
 // 画面の言葉は辞書の pl.*
@@ -9,7 +9,9 @@
 (() => {
   const uid = p => p + '_' + Math.random().toString(36).slice(2, 8);
   // 動画化のエンジンの選択肢（画面の名前は辞書の pl.engine.<id>）。エンジン → アダプタの対応表は tools/engines.json（ここの id がそこにあることは tools/smoke_same.py が確かめる）
-  const ENGINES = [['h3-fl2va', 'pl.engine.fl2va'], ['h3-ref2va', 'pl.engine.ref2va']];
+  const ENGINES = [['h3-fl2va', 'pl.engine.fl2va'], ['h3-ref2va', 'pl.engine.ref2va'], ['pih3-fl2va', 'pl.engine.pih3']];
+  // 動画化の既定のエンジン：作品の settings.video_engine（作品の既定。最初の質問で決める。2026-11-29）→ h3-fl2va。新しい予定・エンジンを書いていない予定に使う（サーバーの createVideoJob も同じ順）
+  const videoEngine = () => { const e = ((S.tl && S.tl.settings) || {}).video_engine; return ENGINES.some(([k]) => k === e) ? e : 'h3-fl2va'; };
   // 絵のエンジン（'' は既定＝PC の設定 mittler.image.engine → tools/engines.json の既定）。OpenAI のモデルの候補（ほかの名前も書ける）（2026-11-15）
   const IMAGE_ENGINES = [['codex', 'pl.engine.codex'], ['openai', 'pl.engine.openai'], ['nanobanana', 'pl.engine.nanobanana']];
   // Nano Banana（Gemini）のモデルの候補（ほかの名前も書ける）と解像度。既定は Nano Banana Pro・2K（2026-11-19。tools/gemini_image_jobs.py）
@@ -19,7 +21,7 @@
   const OPENAI_QUALITIES = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'];
   const blankFrame = () => ({ src: null, prompt: '', takes: [], activeTake: null });
   const newPlan = t => ({ id: uid('plan'), type: 'plan', start: t, dur: 5, label: '', start_frame: blankFrame(), end_frame: blankFrame(),
-    video: { prompt: '', engine: 'h3-fl2va', takes: [], activeTake: null } });
+    video: { prompt: '', engine: videoEngine(), takes: [], activeTake: null } });
   const images = () => (((S.assets || {}).images) || []).map(x => x.path);
   // 絵・動画の URL に S.assetVer（外でファイルが変わった回数）を付ける：同じ名前で上書きされても、ブラウザが覚えている古い絵を出さない
   const mediaUrl = p => rootUrl(p) + (S.assetVer ? '?v=' + S.assetVer : '');
@@ -196,7 +198,7 @@
     const c = f.clip;
     if (j.kind === 'video') {
       if (!j.result) return;
-      c.video = c.video || { prompt: '', engine: 'h3-fl2va', takes: [], activeTake: null };
+      c.video = c.video || { prompt: '', engine: videoEngine(), takes: [], activeTake: null };
       if (!(c.video.takes || []).some(k => k.src === j.result.src)) {
         const n = (c.video.takes || []).length + 1;
         change(() => {
@@ -258,7 +260,7 @@
       ${frameSec(c, 'start_frame', $t('pl.startFrame'))}
       ${frameSec(c, 'end_frame', $t('pl.endFrame'))}
       <div class="planSec" data-which="video"><h3>${$t('pl.video')}</h3>
-        <div class="form"><label>${$t('tts.engine')}</label><select data-v="engine">${ENGINES.map(([k, n]) => `<option value="${k}" ${k === (v.engine || 'h3-fl2va') ? 'selected' : ''}>${esc($t(n))}</option>`).join('')}</select></div>
+        <div class="form"><label>${$t('tts.engine')}</label><select data-v="engine">${ENGINES.map(([k, n]) => `<option value="${k}" ${k === (v.engine || videoEngine()) ? 'selected' : ''}>${esc($t(n))}</option>`).join('')}</select></div>
         <label class="mlab">${esc($t('pl.videoPrompt'))}</label>
         <textarea data-v="prompt" spellcheck="false">${esc(v.prompt || '')}</textarea>
         <div class="chips"></div>
@@ -314,7 +316,7 @@
       });
     });
     const vsec = el.querySelector('.planSec[data-which="video"]');
-    const vdef = () => { c.video = Object.assign({ prompt: '', engine: 'h3-fl2va', takes: [], activeTake: null }, c.video || {}); };
+    const vdef = () => { c.video = Object.assign({ prompt: '', engine: videoEngine(), takes: [], activeTake: null }, c.video || {}); };
     const newSeed = () => 1 + Math.floor(Math.random() * 2147483646);
     vsec.querySelector('.reseed').onclick = () => { change(() => { vdef(); c.video.seed = newSeed(); }, { keepForm: true }); vsec.querySelector('.seedv').textContent = c.video.seed; setStatus($L('pl.seedSet', { n: c.video.seed })); };
     vsec.querySelector('.dsteps').onchange = ev => { const n = Math.round(+ev.target.value); if (n >= 4 && n <= 40) change(() => { vdef(); c.video.draft_steps = n; }, { keepForm: true }); };
@@ -355,6 +357,6 @@
     tvSync();
     showJobStates();
     const vs = el.querySelector('.planSec[data-which="video"]');
-    vs.querySelectorAll('[data-v]').forEach(inp => inp.onchange = () => change(() => { c.video = Object.assign({ prompt: '', engine: 'h3-fl2va', takes: [], activeTake: null }, c.video || {}); c.video[inp.dataset.v] = inp.value; }, { keepForm: true }));
+    vs.querySelectorAll('[data-v]').forEach(inp => inp.onchange = () => change(() => { c.video = Object.assign({ prompt: '', engine: videoEngine(), takes: [], activeTake: null }, c.video || {}); c.video[inp.dataset.v] = inp.value; }, { keepForm: true }));
   }
 })();

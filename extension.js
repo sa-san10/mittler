@@ -23,6 +23,7 @@ function serverSettings(get) {
     imageEngine: s('image.engine'), openaiImageModel: s('openai.imageModel'), openaiImageQuality: s('openai.imageQuality'),
     geminiImageModel: s('gemini.imageModel'), geminiImageSize: s('gemini.imageSize'),  // Nano Banana（Gemini）の絵のモデル・解像度（空なら tools/gemini_image_jobs.py の既定＝Nano Banana Pro・2K）  // 🎬 の絵の既定のエンジン・OpenAI のモデルと品質（鍵は資格情報マネージャー）
     blenderPath: s('blender.path'),
+    pih3Dir: s('pih3.dir'),  // pi-H3（ローカルの動画生成）の置き場（ジョブ係・アダプタに環境変数 MITTLER_PIH3_DIR で渡す）
     cacheDir: s('cache.dir'),  // ためた絵などの置き場（空なら作品の work/。server/names.js の cacheRoot）  // Blender の 3D の blender.exe（描くプロセスに環境変数 MITTLER_BLENDER で渡す。空なら既定）
     bakeJobs: n('bake.jobs'),  // 裏で先に描く並列の数（空＝自動、0＝裏で描かない。server.js の bake）
     lang: s('language'),  // 画面の言葉（en・ja。既定 en）
@@ -58,8 +59,11 @@ async function acquire(ctx, file) {
     e = { server: null, ready: null, refs: 0 }; servers.set(file, e);
     // エフェクトのコードは VS Code の横の列で開く（編集画面の「コードを開く」）
     const openFile = f => vscode.window.showTextDocument(vscode.Uri.file(f), { viewColumn: vscode.ViewColumn.Beside, preview: false });
-    // ✏️ 書き込みを渡したとき：横の Claude Code の入力欄にフォーカス（公式拡張のコマンド。無ければ何もしない）
+    // ✏️ 書き込みを渡したとき：横の Claude Code の入力欄にフォーカス（公式拡張のコマンド。無ければ何もしない）。
+    // PC の設定 mittler.annotate.focusClaudeCode が true のときだけ（既定は開かない。Claude Code を使っていないときに毎回開いて邪魔なため。2026-11-29）。押すたびに設定を読む（再読み込み不要）
     const focusClaude = async () => {
+      const c = vscode.workspace.getConfiguration(NAMES.SETTINGS).get('annotate.focusClaudeCode');
+      if (c !== true) return false;
       const cmds = await vscode.commands.getCommands(true);
       if (!cmds.includes('claude-vscode.focus')) return false;
       await vscode.commands.executeCommand('claude-vscode.focus'); return true;

@@ -13,7 +13,7 @@
                                           開始・終了の絵を生成（エンジンは絵の欄の engine → 設定 mittler.image.engine → Codex。
                                           openai＝OpenAI の Image API：モデルは絵の欄の model → 設定 → gpt-image-2.5-sunburst。
                                           nanobanana＝Nano Banana（Gemini）：モデルは → gemini-3-pro-image、--quality に解像度 1K・2K・4K（既定 2K）。--engine などはこの 1 回だけ）
-  video <予定>… | --all [--dry] [--draft [--steps 10]]   動画化（H3。Colab の許可ボタンは人が押す）
+  video <予定>… | --all [--dry] [--draft [--steps 10]]   動画化（H3 は Colab の許可ボタンを人が押す。pi-H3 は押すもの無し）
   gen-image <出力> (--prompt 文 | --prompt-file F) [--ref 絵]… [--engine E] [--size WxH] [--background transparent] [--model M] [--quality Q]
                                           素材の絵を 1 枚作る（動画化予定に限らない：グレイン・テクスチャ・一部だけ動かす絵・エフェクトの中の絵・モックなど）。
                                           出力は作品からの相対（assets/images/gen/… か work/mock/…。上書きしない）。エンジンは --engine → 作品の settings.image_engine
@@ -29,6 +29,8 @@
   tts-all [--regen] [--wait]               未生成のセリフを全部（--regen：文のあるもの全部を作り直す）。時間の順に 1 本ずつ
   tts-status [--wait] / tts-stop          まとめての進み具合・止める（今の 1 本のあとで）
   tts-take <セリフ> <テイク>               テイクを選ぶ
+  tts-tempo <セリフ> <速さ|default>        選んでいるテイクの速さを、作り直さずに変える（元の音から。演技は同じ。1＝元の速さ、default＝キャラ設定か 1）。クリップの tempo にも書く
+                                          （前の版で作った、元の音の無いテイクは変わらない＝作り直すと効く）
   subs-from-lines [<セリフ>…]              セリフから字幕を作る（前に作った字幕は時間を合わせ直す。手で直した文はそのまま）
 ■ 書き出し
   export [--step 2|4] [--scale 0.5|0.25] [--from S] [--to E] [--name N] [--jobs N] [--no-proxy] [--no-cache] [--wait]
@@ -65,7 +67,9 @@
 ■ 部品・キャラ・作品
   effects                                  作品のエフェクトと、部品の置き場にあって作品にまだ無いもの
   effect-add <名前>                        部品の置き場から作品の effects/ に入れる
-  presets / preset-add <id> [--overwrite]  キャラのプリセットの一覧／作品に入れる
+  presets / preset-add <id> [--style 画風] [--as 作品のid] [--overwrite]
+                                          キャラのプリセットの一覧（画風ごと）／作品に入れる（選んだ画風の絵だけ・設定は共通＋画風の上書き。
+                                          同じキャラの別の画風が入っていれば <id>_<画風> で入る）
   blender-clear <クリップ>                  Blender の 3D のためた絵を消す
   frame-cache [clear]                      書き出し・プレビューでためたコマの絵（work/cache/frames）の数と大きさ／全部消す
   new-project <置く親のフォルダ> <名前> [--title T] [--width W --height H --fps F --duration D] [--lang ja|en] [--no-git] [--no-open]
@@ -79,7 +83,7 @@
 決まり：
 - 編集画面（その作品の *.cut.json を VS Code で開いたもの）が開いていること。サーバーは起動すると作品の状態フォルダ（.mittler/。今までの作品は .claude-cut/）の server.json（ポート・トークン）を書く。
   無い・古い（つながらない）なら「編集画面を開いて（開いていればウィンドウの再読み込み）」と出る。
-- 生成（Codex・H3・Gemini TTS）・外に送ることは、API で頼めても、先にユーザーに一言（AI の決まりは変わらない）。作業のたびのコミット（プッシュはしない。AI 用ガイドの 4.5）も今までどおり。
+- 生成（Codex・H3・pi-H3・Gemini TTS）・外に送ることは、API で頼めても、先にユーザーに一言（AI の決まりは変わらない）。作業のたびのコミット（プッシュはしない。AI 用ガイドの 4.5）も今までどおり。
 - 頼む前に、プロンプト・文などはタイムラインのファイルに書いておく（サーバーはタイムラインのクリップを使う）。work/jobs/ を手で書かない。
 """
 import argparse
@@ -363,6 +367,8 @@ def main():
     ap.add_argument('--set', action='append', default=[], help='onbeat：名前=値')
     ap.add_argument('--adv', default='', help='onbeat：そのほかの設定（JSON）')
     ap.add_argument('--overwrite', action='store_true')
+    ap.add_argument('--style', default='', help='preset-add：画風（2d・real・anime90s など。presets の styles。無ければキャラの基本の画風）')
+    ap.add_argument('--as', dest='as_id', default='', help='preset-add：作品に入れる id（無ければ id、同じキャラの別の画風が入っていれば <id>_<画風>）')
     ap.add_argument('--engine', default='', choices=['', 'codex', 'openai', 'nanobanana'], help='image・gen-image：絵のエンジン（この 1 回だけ。いつもなら絵の欄の engine → 作品の settings.image_engine）')
     ap.add_argument('--model', default='', help='image：OpenAI のモデル（gpt-image-2.5-sunburst・gpt-image-2.5-flare・gpt-image-2 …）か Nano Banana のモデル（gemini-3-pro-image・gemini-nano-banana-2.1 …）')
     ap.add_argument('--quality', default='', choices=['', 'auto', 'low', 'medium', 'high', 'xhigh', 'max', '1K', '2K', '4K', '1k', '2k', '4k'], help='image：OpenAI の品質か Nano Banana の解像度（1K・2K・4K）')
@@ -532,6 +538,9 @@ def main():
     if cmd == 'tts-take':
         need(2, 'tts-take <セリフ> <テイク>')
         op('tts-take', {'clip': A[0], 'take': A[1]})
+    if cmd == 'tts-tempo':
+        need(2, 'tts-tempo <セリフ> <速さ|default>')
+        out(a, api.call('/api/tts/tempo', {'clip': A[0], 'op': True, 'tempo': '' if A[1] == 'default' else float(A[1])}, timeout=150))
     if cmd == 'subs-from-lines':
         op('subs-from-lines', {'clips': A})
 
@@ -679,9 +688,9 @@ def main():
         r = api.call('/api/presets/characters'); r['ok'] = not r.get('error')
         print(json.dumps(r, ensure_ascii=False, indent=None if a.json else 1)); sys.exit(0 if r['ok'] else 1)
     if cmd == 'preset-add':
-        need(1, 'preset-add <id> [--overwrite]')
-        r = api.call('/api/presets/characters/add', {'id': A[0], 'overwrite': a.overwrite})
-        out(a, r, f"作品に入れた：{r.get('name')}（{r.get('id')}）" if r.get('ok') else None)
+        need(1, 'preset-add <id> [--style 画風] [--as 作品のid] [--overwrite]')
+        r = api.call('/api/presets/characters/add', {'id': A[0], 'overwrite': a.overwrite, 'style': a.style, 'as': a.as_id})
+        out(a, r, f"作品に入れた：{r.get('name')}（{r.get('id')}・画風 {r.get('style_label') or r.get('style') or '-'}）" if r.get('ok') else None)
     if cmd == 'blender-clear':
         need(1, 'blender-clear <クリップ>')
         r = api.call('/api/blender/clear', {'clip': A[0]})

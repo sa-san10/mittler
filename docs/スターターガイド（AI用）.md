@@ -44,6 +44,10 @@ Mittler の機能を理解し、組み合わせたり驚くような使い方を
    - 答えはタイムラインの `settings.image_engine`（`"codex"`・`"openai"`・`"nanobanana"`）に書き（作業のあとにコミット。4.5）、`work/research.md` の先頭にも書きます。これが**作品の既定**（絵の欄の `engine` が空のとき）です。既定を変えるのは、ユーザーが言ったときだけです。
    - **ほかのエンジンも呼べます**（作品の既定以外を断りません）。向き不向きで使い分けて構いません（生成は GPT Image 2.5、直しは Nano Banana Pro など）。絵の欄の `engine`・`model`・`quality` に書くか、1 回だけなら `api image … --engine nanobanana`・`api gen-image … --engine nanobanana` で指定します。使う量は計画の OK の範囲内とします（鍵の無いエンジンは使えません）。
    - 作品に `settings.image_engine` が無いまま画像を作ることになったら、作る前に聞きます（前からの作品も同じ）。
+   - **動画化のエンジンも同じ最初の問いで確かめます**（動画化を使う場合）。作品の `.mittler/env.json` の `pih3_dir` が空でなければ、この PC で **pi-H3**（ローカルの H3 fl2va。エンジン `pih3-fl2va`）が使えます。
+     - 「動画は H3（Colab。fl2va・口パクの ref2va）か、pi-H3（この PC。fl2va と同じ使い方で速い・Colab の許可ボタンが要らない）か」を聞き、答えをタイムラインの `settings.video_engine`（`"h3-fl2va"`・`"pih3-fl2va"`）に書きます（`work/research.md` の先頭にも）。これが**作品の既定**（予定の `video.engine` が空のとき・編集画面で新しく置く予定）です。
+     - `pih3_dir` が空なら pi-H3 は聞きません（H3 だけ）。声から口パク（ref2va）はどちらを選んでも H3（Colab）の `h3-ref2va` です（pi-H3 は声を使えない）。
+     - pi-H3 のくわしい決まりは 7.52 の「pi-H3」と `docs/生成エンジン.md`。
 
 3. **まず機能を理解する（研究）**
    - 作り始める前に `docs/表現の一覧.md` を全部読み、使いそうな機能はくわしい文書まで読み込みます：
@@ -78,6 +82,7 @@ Mittler の機能を理解し、組み合わせたり驚くような使い方を
 #### 3. H3 の動画と曲（Suno）の生成と採用を、ユーザーと一緒にやる
 
 - H3 は Colab の許可ボタン、Suno の採用はクレジットの OK を人が押します。ここまででエフェクト以外の必要な素材がそろいます。
+- **pi-H3（`pih3-fl2va`）は人の操作が要りません**：計画の使用量の OK の範囲なら、AI が `python .mittler/api.py . video <予定>` で頼み、できたテイクを見て選ぶところまで自走して構いません（何本・どの予定かは先に一言。7.52 の「pi-H3」）。
 
 #### 4. 本格的な制作（AI が緻密に）
 
@@ -139,7 +144,7 @@ Mittler の機能を理解し、組み合わせたり驚くような使い方を
   - 既定の値のまま置かず、色と明るさを場面に合わせる（色の手直し・光の向きと色・環境光）、質感（素材の色・つや・テクスチャに生成した絵）、被写界深度やぼかし・モーションブラー、影や映り込み・光のにじみ（ブルーム）、粒子・グレインで画面となじませる、動きの速さとイージング・カメラの揺れを調整します。何コマも静止画で確かめ、浮いて見えるなら直します（7.7）。
 - **変わらない決まり**：
   - **開いている作品を直接直す**（4 の頭）・作業のたびにコミット（プッシュはしない。4.5）・素材を上書きしない。
-  - 人の操作が要ったものは、Suno の採用と H3 の生成のほかは全部 `python .mittler/api.py . <コマンド>` で頼めます（7.53）。
+  - 人の操作が要ったものは、Suno の採用と H3 の生成（Colab の許可ボタン）のほかは全部 `python .mittler/api.py . <コマンド>` で頼めます（7.53）。pi-H3 の動画化（`pih3-fl2va`）は押すものが無いので AI が最後まで頼めます（7.52 の「pi-H3」）。
 - **重い処理と見張り（watchdog）**：
   - **重い処理は必要なら遠慮せず回して構いません。その代わり毎回、見張りを独立に立て続けます**。重いシーンの描画・書き出し・マスター・Blender・解析・まとめての生成では、画質・長さを勝手に落としません。
   - 回す前に長さを見積もり、**常にサブエージェント（または背景のタスク）で独立に** `tools/watchdog.py` を動かし、処理時間・GPU・メモリ・CPU を見張ります（見張りなしで回さない）。
@@ -188,7 +193,7 @@ VS Code（拡張 extension.js）── *.cut.json を開く ──▶ server/ser
 - **作品の説明書と入口**：作品の説明と決まりは作品の `AGENTS.md`（エージェント共通）に書きます。作品の `CLAUDE.md` は Claude Code の入口で、`@AGENTS.md` と `@.mittler/guide.md` の 2 行を置き、起動時に両方を中身ごと読み込みます（`new_project.js` が作品ごとに生成）。
 - **`.mittler/guide.md`**：**このガイドの写し**です（先頭 1 行にどの版の Mittler の写しかを記載）。拡張（サーバー）が作品を開くたびに、その PC の Mittler から写します（`server/project_env.js`。新しい作品は `new_project.js` も作成時に書きます）。作品内にあるため Claude Code の取り込み許可が不要で、`.mittler/` が git に入らないファイルでも取り込まれます（`claude -p` で確認済み）。
 - **Mittler の場所（絶対パスを作品に書かない）**：このガイド中の `docs/`・`tools/`・`pyengine/` などは Mittler の場所から見たパスです。**Mittler の場所は `.mittler/env.json` の `mittler_dir`**（`docs_dir`・`tools_dir`・`pyengine_dir` も記載）を参照してください。作品のファイルには Mittler の場所を書きません（配布版の拡張は置き場に版の番号が入り更新で変わるため、別 PC に写すと合わなくなります）。
-- **`.mittler/env.json`**：`mittler_dir`・`mittler_version`・`mittler_kind`（`vsix`＝配布版の拡張、`dev`＝リポジトリを読む開発版）・`render_python`（その PC で編集画面が使っている描く python。まだ描いていなければ空）・`ffmpeg_dir`・`blender`・`language`・`commands`（中継の使い方）が入ります。**無いときは**（その PC でまだ作品を開いていない）、ユーザーに編集画面でタイムラインを 1 度開いてもらいます。
+- **`.mittler/env.json`**：`mittler_dir`・`mittler_version`・`mittler_kind`（`vsix`＝配布版の拡張、`dev`＝リポジトリを読む開発版）・`render_python`（その PC で編集画面が使っている描く python。まだ描いていなければ空）・`ffmpeg_dir`・`blender`・`pih3_dir`（この PC の pi-H3 のフォルダ。空でなければ動画化に pi-H3 が使える。7.52）・`language`・`commands`（中継の使い方）が入ります。**無いときは**（その PC でまだ作品を開いていない）、ユーザーに編集画面でタイムラインを 1 度開いてもらいます。
 - **中継スクリプト**（作品のフォルダで実行。Mittler の場所は `env.json` から取得。拡張を更新して `env.json` が古いときは、入っている Mittler の拡張のうち新しい版を使用）：
   - `python .mittler/api.py . <コマンド>`：`tools/mittler_api.py` を呼ぶ（7.53）
   - `python .mittler/engine.py stills <タイムライン> --at <秒> --out work/stills`：描く python で `python -m mittler …` を実行（6）
@@ -459,6 +464,7 @@ smoke test には 3 つの実行形態があります。いずれも試しの作
 | smoke_gemini_image.py | Nano Banana（Gemini）の絵のエンジン：この PC の偽のサーバーで（本物には送らない）、文と参照（inline_data）・縦横の比と解像度（初代 gemini-2.5 は解像度を送らない）・考えている途中の絵は使わない・JPEG を PNG に（Pillow のある python があれば）・記録（鍵は書かない）・鍵の間違いはやり直さない・モデルと解像度の決まる順・参照 14 枚まで・ジョブ係で done・gen-image |
 | smoke_openai_image.py | OpenAI（GPT Image）の絵のエンジン：この PC の偽のサーバーで（本物には送らない）、参照なし＝generations・参照あり＝edits（image[]）・PNG と記録（鍵は書かない）・鍵の間違いはやり直さない・大きさ（16 の倍数・比）・モデルと品質の決まる順・参照 16 枚まで・ジョブ係で done |
 | smoke_cut.py | カット編集の道具一式（音つき動画を置く・分割・カット・スリップ・リップル削除・コピー・トラック移動・フェード・波形・囲む・連動・ト書きのドラッグ・書き出しに動画の音） |
+| smoke_pih3.py | 動画化のエンジン pi-H3（この PC のローカルの H3 fl2va。`tools/pih3_jobs.py`）：断る条件（声・何も無い・値）・既定と下書き・シード・長さ（H3 と同じ 17k+5・終了の絵は最短 124 コマ・15 秒まで）・大きさ（縦横比）・3 欄の形に包む・絵をつないだ組み立て・依頼 → 様子見 → 作品に写す。偽の `ai/pih3.py` を一時フォルダに作るので、本物の pi-H3 には送らない。`python -X utf8 tools\smoke_pih3.py` |
 | smoke_plan.py | 動画化予定（参照のチップ・＋キャラ・キャラの外見と差分）。`--phase 4\|5 --fake-drive <一時フォルダ>` で、模擬の H3（依頼の YAML が `docs/H3受け渡し契約.md` の形かを確かめて、模擬の結果を返す）による動画化 → テイク → 採用 → プレビューに映る、ref2va の声、止める。H3 のランナーは使わない。作品の準備は `--prepare <作品> --image <png>`。偽のドライブには先に空の `H3_tasks` フォルダを作っておく（無いと「H3_tasks が見つかりません」で止まる） |
 | smoke_html.py | HTML のレイヤー（`<描画の python> -X utf8 tools\smoke_html.py`。描く python に Playwright が要る。無ければ SKIP）：「作品に入れる」でひな形と three.js・ひな形 3 つが描ける・同じ時刻は同じ絵（別のプロセス・前のコマのあと・並列 2 の書き出し）・seed・args・ためた絵の鍵・JavaScript のエラー・ページのサーバーは html/ と assets/ だけ |
 | smoke_takeview.py | 🎬 テイクの動画をプレビューで見る（`<Playwright の python> -X utf8 tools\smoke_takeview.py --render-python <描画の python>`。ヘッドレスのブラウザ・localhost だけ）：サムネ・▶ で WebM を作って真ん中で流れる・一時停止・位置・別のテイク・× で閉じる・タイムラインの再生／時刻を動かすと閉じる・タイムラインは書きかわらない |
@@ -487,8 +493,8 @@ smoke test には 3 つの実行形態があります。いずれも試しの作
   - Nano Banana のモデル・解像度：絵の欄の `model`・`quality`（解像度）→ 設定 `mittler.gemini.imageModel`・`imageSize` → `gemini-3-pro-image`（Nano Banana Pro）・`2K`。
   - Codex CLI の場所・モデル：PC の設定 `mittler.codex.path`・`mittler.codex.model`（インストールガイドの 12）。
 - **動画生成エンジンと対応表**：
-  - 動画は H3 のアダプタ `tools/h3_jobs.py`（H3 のキュー）を使います。
-  - どのエンジンをどのアダプタで動かすかは `tools/engines.json` の 1 か所で管理しています（サーバーもジョブ係もそこから引きます。エンジンの足し方は `docs/H3受け渡し契約.md` の 13）。
+  - 動画は H3 のアダプタ `tools/h3_jobs.py`（H3 のキュー）か、pi-H3 のアダプタ `tools/pih3_jobs.py`（この PC のローカルの H3 fl2va）を使います。予定の `video.engine` → 作品の `settings.video_engine` → `h3-fl2va` の順で決まります（1. の 2 と 7.52 の「pi-H3」）。
+  - どのエンジンをどのアダプタで動かすかは `tools/engines.json` の 1 か所で管理しています（サーバーもジョブ係もそこから引きます。エンジンの一覧と足し方は `docs/生成エンジン.md`）。
   - H3 との受け渡し（素材フォルダ・inbox の依頼の YAML・outbox の結果・上書きできるキーと既定値・止めたとき）の正本は **`docs/H3受け渡し契約.md`** です。H3 の決まり（17k+5 コマ・声の長さ・参照の数・プロンプトの形・既定値）を持つのはアダプタ `tools/h3_jobs.py` の 1 か所だけです（サーバーはジョブを作るときに `h3_jobs.py build` を呼びます）。
 - **状態・ログ・停止・排他制御**：状態は `GET /api/jobs`、ログは `work/jobs/runner.log`、停止は `POST /api/jobs/<id>/cancel` です。ジョブ係は作品ごとに 1 つだけ動きます（`work/jobs/runner.lock` に OS の鍵をかけ、同時に起動しても進むのは 1 つ）。何も無ければ 15 分で自動終了します。
 
@@ -537,6 +543,17 @@ smoke test には 3 つの実行形態があります。いずれも試しの作
 - **時刻軸と顔の対策**：プロンプトの時刻は**生成の時間軸**（前に 0.5 秒の無音が足される：`曲の秒 − audio_start ＋ 0.5`）です。顔の対策（`ref_image_size max`・顔の参照・顔の言葉・Look の行・`beta`・25 step）は成功例どおりにします。
 - **Mittler から出すときの仕様（`tools/h3_jobs.py`、`docs/H3受け渡し契約.md`）**：プロンプトが 6 節の形（`subject_definitions:` …）なら、書いたとおりに送ります（前置き・キャラの外見・画風を足さない）。ref2va は `ref_image_size: max`・`scheduler: beta`・`steps: 25` を最初から入れます。変える場合はクリップの `video.h3`（例 `{"steps": 20, "seed": 123}`。使える名前は `tools/h3_jobs.py` の `H3_KEYS`）で指定します。顔の参照は `@import char(…)` の画像が `ref_images` になります。
 
+### pi-H3（この PC のローカルの H3 fl2va。エンジン `pih3-fl2va`）
+
+作品の `.mittler/env.json` の `pih3_dir` が空でなければ、この PC で使えます（くわしい決まりは `docs/生成エンジン.md` の「pi-H3」）。
+
+- **H3 fl2va と同じ使い方**：開始・終了の絵（どちらも省ける）・上の「ふつうの動画化（fl2va）の書き方」・長さ（両方の絵なら 17k+5 コマ）・シード・上書きのクリップの `video.h3` は H3 fl2va と同じです。声（`audio(…)`）は使えないので、口パクは H3 の `h3-ref2va` を使います。
+- **使い方**：予定の `video.engine` を `"pih3-fl2va"` にする（作品の既定にするなら `settings.video_engine`）→ `python .mittler/api.py . video <予定>` で頼む。**Colab の許可ボタンが要らないので、AI が頼んでテイクを見るところまで自走して構いません**（計画の使用量の OK の範囲で、何本・どの予定かは先に一言）。
+- **プロンプト**：pi-H3 は 3 欄の形（`integrated_multimodal_description:`・`overall_soundscape:`・`non_diegetic_music:`）で受け取ります。上の書き方で書けば Mittler が 1 欄目に入れ、音は「場面に合う環境音」・音楽はなしで送ります。**音（環境音・効果音）や音楽を決めたいときは、自分で 3 欄の形に書きます**（そのまま送ります）。
+- **大きさと長さ**：作品の縦横比のまま（16:9 は 1344x768、4:5 の縦は 768x960）。15 秒まで。終了の絵があるときの最短は約 5.17 秒（124 コマ）。
+- **設定と時間**：既定は 768p・4 step・dense（最高画質）で、4 秒の 1 本に 2〜3 分（測った値：開始の絵だけ 4 秒が 191 秒、開始と終了の 5.17 秒が 120 秒）。下書き（`--draft`）は 480p・2 step・spark で速くなります（文だけ 4 秒が約 30 秒）。変えるときはクリップの `video.h3` に `{"resolution": "480p"|"768p", "steps": 2|4, "attention": "spark"|"dense"}`。
+- **キューは共有**：pi-H3 はほかの人・AI も使います。止める（取り消し）を押しても pi-H3 のキューからは消さず、できたものを使わないだけです。同じ依頼を二度出しません（決まりは pi-H3 のフォルダの `AGENTS.md`・`README_AI_GENERATION.txt`）。
+
 ## 7.53 Claude Code から頼む（tools/mittler_api.py）
 
 ### 生成ジョブと基本の使い方
@@ -548,6 +565,7 @@ smoke test には 3 つの実行形態があります。いずれも試しの作
   - 先にプロンプトなどをタイムラインのファイルに書き（`plan` の `video.prompt`・`engine`、`start_frame.src` など。編集画面が読み直します）、`python <mittler>/tools/mittler_api.py <作品> video plan_01 plan_02` を実行します（`--all`＝プロンプトがあってテイクも動いているジョブも無い予定を全部、`--dry`＝H3 に出さずに中身だけ確かめる）。絵は `image <クリップ> start_frame|end_frame`、状態は `jobs`・`status` です。
   - 下書き：`video … --draft [--steps 10]`（編集画面の「動画化予定の下書き」と同じ）。シードはクリップの `video.seed`、無ければサーバーが作品とクリップの `id` から毎回同じ値を決めるため、下書きと本番は同じシードになります。テイクには `draft`・`steps`・`seed` が入ります。
   - H3 は時間と計算機を使うため、出す前に何本・どのクリップかをユーザーに伝えてから実行します（頼まれた分だけ。0 の計画の使用量の OK の範囲ならその中で）。
+  - H3（Colab）は Colab の許可ボタンを人が押します。pi-H3（`pih3-fl2va`）は押すものが無いので、`video` で頼めば最後まで進みます（7.52 の「pi-H3」）。
 - **テイクの反映・採用・同名上書き**：
   - できた動画・絵をテイクに入れるのは編集画面です。`mittler_api.py` で頼んだものも、ジョブのファイル（`work/jobs/job_*.json`）が変わるとサーバーが知らせ（変更通知 `jobs`）、開いている編集画面が見に行ってテイクに入れます（2026-10-31〜。前は開き直すまで入らなかった）。編集画面を閉じていたら次に開いたときに入ります。
   - 採用（映像トラックに置く）はユーザーが行うか、頼まれたら Claude が `adopt <予定> [<テイク>]`・`adopt-all [--latest]` で実行します（編集画面の「採用」と同じ。下の表）。
@@ -555,7 +573,7 @@ smoke test には 3 つの実行形態があります。いずれも試しの作
 
 ### API で頼めること一覧
 
-人の操作が要る所は、Suno の採用と H3 の生成のほか、全部 API から頼めます。
+人の操作が要る所は、Suno の採用と H3 の生成（Colab の許可ボタン）のほか、全部 API から頼めます。pi-H3 の動画化は押すものが無いので、`video` で最後まで頼めます。
 
 - 実行形式：`python .mittler/api.py . <コマンド>`（作品のフォルダで実行。`--json` で結果を JSON の 1 行、終了番号 `0`＝成功・`1`＝失敗。`-h` で全コマンドの使い方）。
 - タイムラインを書きかえるコマンドは、**編集画面のボタンと同じ計算**（`editor/ops.js`）をサーバーが行ってファイルを書きます。開いている編集画面は「外の直し」として読み直し（`Ctrl+Z` で戻せる）、オートなら直した所へ再生位置が飛びます。
@@ -564,6 +582,7 @@ smoke test には 3 つの実行形態があります。いずれも試しの作
 | したいこと（ボタン） | コマンド |
 |---|---|
 | セリフの声を作る（「生成」「作り直す」） | `tts <セリフ>… [--tempo 1.15]`（`--tempo`：生成のあとの速さをクリップに書いてから） |
+| セリフの速さを作り直さずに変える（「速さ（生成のあと）」の欄） | `tts-tempo <セリフ> <速さ\|default>`（選んでいるテイクに元の音からかけ直す。演技は同じ・`1` で元の速さ） |
 | 未生成を全部・全部を再生成 | `tts-all [--regen] [--wait]`・`tts-status [--wait]`・`tts-stop` |
 | セリフのテイクを選ぶ・セリフから字幕 | `tts-take <セリフ> <テイク>`・`subs-from-lines [<セリフ>…]` |
 | 書き出し（最終・下書き・範囲）・止める・進み具合 | `export [--step 2\|4] [--scale 0.5\|0.25] [--from S] [--to E] [--name N] [--jobs N] [--no-proxy] [--wait]`・`export-cancel`・`export-status [--wait]` |
@@ -577,13 +596,13 @@ smoke test には 3 つの実行形態があります。いずれも試しの作
 | カットの段 | `cut-first`・`cut-lane cuts\|notes`・`cut-split <秒> [--label L]`・`cut-join <L> prev\|next`・`cut-remove <L>`・`cut-rename <L> <新>`・`cut-edge <L> start\|end <秒>`・`cut-align [<L>…]`・`cut-from-clip <クリップ>`・`cuts-on-adopt on\|off` |
 | 解析 | `analyze <クリップ> <種類> [--wait]`・`analyses [--wait]`（タイムラインに入れるのは編集画面） |
 | ステムを置く（Suno の audio-stems の WAV など） | `stems-place <音のクリップ> <WAV>…`（パートごとにミュートした音のトラック。名前はファイルの名前） |
-| 部品の置き場・キャラのプリセット・Blender のためた絵・ためたコマの絵 | `effects`・`effect-add <名前>`・`presets`・`preset-add <id> [--overwrite]`・`blender-clear <クリップ>`・`frame-cache [clear]`（書き出し・プレビュー・裏の係で描いてためたコマ。直した区間だけ描き直すので、ふつうは消さなくてよい。**書き出しもためた絵を使う**ので、エフェクトが鍵に入らないファイル（決まった場所の解析結果など）を作り直したら消すか、`export --no-cache`。エフェクトの書き方の「ためた絵」） |
+| 部品の置き場・キャラのプリセット・Blender のためた絵・ためたコマの絵 | `effects`・`effect-add <名前>`・`presets`・`preset-add <id> [--style 画風] [--as 作品のid] [--overwrite]`・`blender-clear <クリップ>`・`frame-cache [clear]`（書き出し・プレビュー・裏の係で描いてためたコマ。直した区間だけ描き直すので、ふつうは消さなくてよい。**書き出しもためた絵を使う**ので、エフェクトが鍵に入らないファイル（決まった場所の解析結果など）を作り直したら消すか、`export --no-cache`。エフェクトの書き方の「ためた絵」） |
 | 新しい作品（「＋ 新規」） | `new-project <親のフォルダ> <名前> [--title T] [--width W --height H --fps F --duration D] [--lang ja] [--no-git] [--no-open]` |
 | **画面の見える操作**（作品は変えない） | `ui play`・`ui pause`・`ui seek <秒>`・`ui step <コマ>`・`ui select <クリップ>… [--seek]`・`ui select --none`・`ui select-track <トラック>`・`ui pane clip\|color\|meta`・`ui zoom <px/秒>`・`ui fit`・`ui scroll <秒>`・`ui lang en\|ja`・`ui open-export`・`ui open-master`・`ui close-export`・`ui reload`・`ui undo`・`ui redo`・`ui follow on\|off`・`ui state` |
 
 - **選択とオートの挙動**：`ui select` すると編集画面の `.mittler/state.json` とフックにもすぐ反映されます。`ui seek`・`ui select` の直後（3 秒）は、オートで再生位置を飛ばしません（頼んだ所が勝ちます）。
 - **ファイル直接編集で済むもの**：クリップの値・トラックの追加と並び・ミュート・メタデータの文字・色の値・動画の長さと大きさは、従来どおりタイムラインファイルを直接編集します（API の口はありません。計算が要るものだけを API 化しています）。
-- **人がやるもの（API にしない）**：Suno の採用（ダウンロード用のクレジットの OK）、H3 の動画の生成（Colab の許可ボタン）、書き込み（人が描いて AI に渡すもの）、試聴、エクスプローラー・VS Code でファイルを開く、OS のフォルダ選び、「Mittler: 初期設定」で入れるもの（入れることの OK）。
+- **人がやるもの（API にしない）**：Suno の採用（ダウンロード用のクレジットの OK）、H3 の動画の生成（Colab の許可ボタン。pi-H3 は不要）、書き込み（人が描いて AI に渡すもの）、試聴、エクスプローラー・VS Code でファイルを開く、OS のフォルダ選び、「Mittler: 初期設定」で入れるもの（入れることの OK）。
 - **API で頼めても、決まりは変わらない**：生成・外に送ること（Codex・H3・Gemini TTS・Suno）は 0 の計画の使用量の OK の範囲内（範囲の外・計画の前はユーザーに一言）、作業のたびにコミット（プッシュは頼まれたときだけ。4.5）、開いている作品を直接直す原則を守ります。
 
 ## 7.54 クリップの解析
@@ -650,8 +669,9 @@ smoke test には 3 つの実行形態があります。いずれも試しの作
 
 ## 7.6 キャラ設定のプリセット
 
-- **置き場**：設定 `mittler.presetsDir` で指定します。書いていなければ、開発版はこのリポジトリの隣の `presets/characters/`（配布版は既定の置き場が無く、インストールガイドの 6 を参照。中身はこのリポジトリには入っていません）。構成は `characters.json`（作品と同じ形＋`profile_doc`・`notes`・`source`）・`images/<id>/`（`default` と差分の絵）・`profiles/`（元の設定の文書と声の設定の写し）です。
-- **作品への取り込み**：編集画面の「＋プリセットから」（`POST /api/presets/characters/add`）で行います。
+- **置き場**：設定 `mittler.presetsDir` で指定します。書いていなければ、開発版はこのリポジトリの隣の `presets/characters/`（配布版は既定の置き場が無く、インストールガイドの 6 を参照。中身はこのリポジトリには入っていません）。構成は `characters.json`・`images/<id>/<画風>/`（`default` と差分の絵）・`thumbs/<id>/<画風>.jpg`・`profiles/`（元の設定の文書と声の設定の写し）です。
+- **画風（2026-11-30）**：キャラは画風（`2d`・`real`・`anime90s` など。いくつでも足せる。表示名は `style_labels`）ごとに絵の組を持ちます。性格・外見の文・声・メモはキャラ共通の値に、画風ごとの上書き（`styles.<画風>.profile`・`look`・`tts`・`notes`・`profile_doc`。声は `gemini`・`voicevox` の中の値ごとに重なる）を重ねます。画風を足すには、絵を `images/<id>/<画風>/default.png`（差分は `<名前>.png`）に置き、`characters.json` のそのキャラの `styles` に `{"image": …, "images": {…}}`（変わる設定があれば `tts`・`look` など）を、新しい画風なら `style_labels` に表示名を足します（くわしくはプリセットの置き場の `README.md`）。前の形（`styles` が無い）は、画風 1 つとして読みます。
+- **作品への取り込み**：編集画面の「＋プリセットから」でキャラの下の画風のチップを押す（`POST /api/presets/characters/add`）か、`api preset-add <id> --style <画風>`。**作品の画風に合う画風だけを入れます**（2D の作品に実写の絵を混ぜない）。入るのはその画風の絵と、共通＋画風の上書きの設定です。同じキャラを別の画風でも入れると `<id>_<画風>`（名前は「名前（画風の表示名）」）になります。作品の characters.json の `from_preset` に `id`・`style` が残ります。
 - **声の設定**：元の設定の原文どおりに入れます。無いもの・未確認のものは空のままにし、推測で埋めません。
 
 ## 7.7 3D の場面（2026-11-13、3D 強化）
@@ -698,7 +718,7 @@ smoke test には 3 つの実行形態があります。いずれも試しの作
   - **Gemini TTS は文字を Google に送ります**（鍵は Windows の資格情報マネージャーの `ps:GEMINI_API_KEY`、値は表示しない）。VOICEVOX はその PC の `127.0.0.1:50021` です。ユーザーの事前の許可（0 の計画の OK）があれば、AI は好きなときに使ってよく、リトライもして構いません。
   - Gemini TTS の部品は `tools/gen/gemini_tts.py`（このリポジトリの中。どの PC でも同じ）。読み辞書は作品の `pronunciation.json`（足すのはユーザーが単語と読みを言ったときだけ）です。
 - **速さ（生成のあと）と重なり**：
-  - 速さはクリップの `tempo`（無ければキャラ設定の `tts.tempo`、無ければ `1`。`0.5`〜`2`）で指定します。生成後に ffmpeg の `atempo`（高さは変えない）をかけ、テイクに `tempo` を残します。次に生成したテイクから効きます（前のテイクはそのまま）。API は `tts <セリフ> --tempo 1.15`（クリップに書いてから生成）。プリセットのメモに「生成したあと atempo=1.15」とあるキャラは、キャラ設定の `tts.tempo` に `1.15` を設定します。
+  - 速さはクリップの `tempo`（無ければキャラ設定の `tts.tempo`、無ければ `1`。`0.5`〜`2`）で指定します。生成後に ffmpeg の `atempo`（高さは変えない）をかけ、テイクに `tempo` を残します。速さをかける前の音もテイクの `raw`（`assets/voice/<名前>.raw.wav`）に残すので、**あとから速さを作り直さずに変えられます**（2026-11-29）：編集画面の欄を変えるか、API の `tts-tempo <セリフ> <速さ|default>` で、選んでいるテイクに元の音からかけ直します（演技は同じ・TTS を使わない・`1` で元の速さ。新しい名前 `<名前>_s<速さ×100>.wav` で保存し上書きしない）。`raw` の無い前のテイクは変わらないので、作り直します。API で生成と一緒に決めるなら `tts <セリフ> --tempo 1.15`（クリップに書いてから生成）。プリセットのメモに「生成したあと atempo=1.15」とあるキャラは、キャラ設定の `tts.tempo` に `1.15` を設定します。
   - 声の長さでクリップの長さが決まります（`dur`＝テイクの長さ。動画の外まで伸びれば動画の長さも伸びる）。**同じトラックの次のセリフに重なると**、編集画面のクリップに注意の印、API の `tts` の結果の `overlaps` に相手の `id` が出ます。重なりは直します（次のセリフを動かす・速さを上げる・文を短くする）。別のトラック（別のキャラ）との重なりは、掛け合いでわざと重ねることがあるため印を付けません。
 - **ミックスとノーマライズ**：
   - 書き出しの音は `mix.py`（ffmpeg）で処理します。クリップごとに切り出し・音量・フェード・遅延を行って混ぜ、`settings.audio.peak` で頭打ちします（`null` で頭打ちしない）。`settings.audio.mixer = "numpy"` の場合は dialogue-video（紙芝居）の `build.py` と同じ numpy 計算（足す順＝トラックの上から。作者の紙芝居の作品）になります。

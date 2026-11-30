@@ -14,7 +14,7 @@ const ENV0_CACHE_DIR = process.env.MITTLER_CACHE_DIR || '';  // 起動したと�
 const ATOMIC = require('./atomic');  // ファイルの置きかえ（rename）：開かれていて失敗したら短く待ってやり直す
 const I18N = require('./i18n');     // 画面の言葉（英語・日本語。辞書は editor/i18n/*.json）
 const OPS = require('../editor/ops');  // 編集画面のボタンと API で同じタイムラインの書きかえ（1か所。2026-11-15）
-// 🎬 生成のエンジン → アダプタの対応表（1か所。ジョブ係 tools/jobs.py も同じものを読む。エンジンの足し方は docs/H3受け渡し契約.md の「エンジンを足すには」）
+// 🎬 生成のエンジン → アダプタの対応表（1か所。ジョブ係 tools/jobs.py も同じものを読む。エンジンの一覧と足し方は docs/生成エンジン.md）
 const ENGINES = JSON.parse(fs.readFileSync(path.join(ROOT, 'tools', 'engines.json'), 'utf8'));
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -133,6 +133,10 @@ function start(opts) {
   // PC の設定 mittler.blender.path（単体は --blender）→ 環境変数 MITTLER_BLENDER → 既定（server/defaults.js の blenderPath。あれば）。無ければ渡さない（Python の側が探して、無ければ理由つきで止まる）
   const blenderPath = opts.blenderPath || NAMES.env('BLENDER') || (fs.existsSync(DEF.blenderPath) ? DEF.blenderPath : '');
   if (blenderPath) process.env.MITTLER_BLENDER = blenderPath;
+  // pi-H3（この PC のローカルの H3 fl2va。エンジン pih3-fl2va、tools/pih3_jobs.py）の置き場：PC の設定 mittler.pih3.dir（単体は --pih3-dir）→ 環境変数 MITTLER_PIH3_DIR → 作者の PC の既定（アダプタが読む）
+  // 見つかれば、作品の .mittler/env.json の pih3_dir にも書く（AI がこの PC で pi-H3 を使えると分かるように）
+  const pih3Dir = [opts.pih3Dir, NAMES.env('PIH3_DIR'), DEF.pih3Dir].find(d => d && fs.existsSync(path.join(d, 'ai', 'pih3.py'))) || '';
+  if (opts.pih3Dir || pih3Dir) process.env.MITTLER_PIH3_DIR = opts.pih3Dir || pih3Dir;
   // ためた絵などの置き場（作り直せる大きなもの）：PC の設定 mittler.cache.dir（単体は --cache-dir）→ 起動したときの環境変数 MITTLER_CACHE_DIR → 無し（作品の work/）。
   // 子のプロセス（描画サーバー・書き出し・マスター・裏で描く係）にも環境変数 MITTLER_CACHE_DIR で渡す（2026-11-22。作品を同期していても、ためた絵を送らないため）
   const cacheDirSet = opts.cacheDir || ENV0_CACHE_DIR;
@@ -180,6 +184,7 @@ function start(opts) {
       if (depth > 6) return;
       for (const e of fs.readdirSync(d, { withFileTypes: true })) {
         if (e.name.startsWith('.') || e.name === '__pycache__' || e.name === 'rejected') continue;
+        if (/\.(raw|tmp)\.wav$/i.test(e.name)) continue;  // セリフの速さを変える前の音（tools/tts_gen.py の raw_of）・作りかけ：素材の窓に出さない
         const f = path.join(d, e.name);
         if (e.isDirectory()) { walk(f, depth + 1); continue; }
         const ext = path.extname(e.name).toLowerCase(), rel = path.relative(root, f).split(path.sep).join('/');
@@ -221,42 +226,76 @@ function start(opts) {
     if (!d.characters) d.characters = [];
     return { tl, f, d };
   }
+  // 画風（2026-11-30）：キャラは画風（2D・実写・90年代アニメ…いくつでも）ごとに絵の組（基本の絵 image＋差分 images）を持ち、
+  // 性格・外見の文・声・メモは共通の値に、画風ごとの上書き（styles.<画風>.profile・look・tts・notes・profile_doc）を重ねる。形はプリセットの README.md。
+  // 前の形（styles が無い：image・images だけ）は、画風 default 1 つとして読む
+  const presetStyles = c => (c.styles && Object.keys(c.styles).length ? c.styles : (c.image || Object.keys(c.images || {}).length ? { default: { image: c.image, images: c.images } } : {}));
+  const styleLabel = (pr, k) => ((pr.style_labels || {})[k]) || k;
+  const deepMerge = (a, b) => {  // 声（tts）の上書き：gemini・voicevox は中の値ごとに重ねる
+    const o = JSON.parse(JSON.stringify(a || {}));
+    for (const [k, v] of Object.entries(b || {})) o[k] = v && typeof v === 'object' && !Array.isArray(v) && o[k] && typeof o[k] === 'object' ? deepMerge(o[k], v) : JSON.parse(JSON.stringify(v));
+    return o;
+  };
+  // キャラ c の画風 sk の設定（共通＋画風の上書き）
+  function presetMerged(c, sk) {
+    const st = presetStyles(c)[sk] || {};
+    return { image: st.image || '', images: st.images || {}, profile: st.profile != null ? st.profile : (c.profile || ''), look: st.look != null ? st.look : (c.look || ''),
+      tts: deepMerge(c.tts, st.tts), notes: [...(c.notes || []), ...(st.notes || [])], profile_doc: [...(c.profile_doc || []), ...(st.profile_doc || [])] };
+  }
+  const presetThumb = (id, sk) => [path.join(presetsDir(), 'thumbs', id, sk + '.jpg'), path.join(presetsDir(), 'thumbs', id + '.jpg')].find(f => fs.existsSync(f)) || '';
   function listCharPresets() {
     let pr; try { pr = readPresets(); } catch (e) { return { dir: presetsDir(), characters: [], error: presetsDir() ? $t('srv.noPresets', { dir: presetsDir() }) : E(e) }; }
-    const have = new Set(projectChars().d.characters.map(c => c.id));
-    return { dir: presetsDir(), characters: pr.characters.map(c => ({ id: c.id, name: c.name, color: c.color, profile: String(c.profile || '').slice(0, 120),
-      variants: Object.keys(c.images || {}), thumb: fs.existsSync(path.join(presetsDir(), 'thumbs', c.id + '.jpg')), voice: ((c.tts || {}).gemini || {}).voice || '', notes: c.notes || [], in_project: have.has(c.id) })) };
+    const pc = projectChars().d.characters, have = new Set(pc.map(c => c.id));
+    const used = new Set(pc.filter(c => c.from_preset).map(c => `${c.from_preset.id}|${c.from_preset.style || 'default'}`));
+    return { dir: presetsDir(), style_labels: pr.style_labels || {}, characters: pr.characters.map(c => {
+      const sts = presetStyles(c), def = c.default_style && sts[c.default_style] ? c.default_style : Object.keys(sts)[0] || '';
+      const m = presetMerged(c, def);
+      return { id: c.id, name: c.name, color: c.color, profile: String(m.profile || '').slice(0, 120), default_style: def,
+        styles: Object.keys(sts).map(k => { const s = presetMerged(c, k); return { key: k, label: styleLabel(pr, k), variants: Object.keys(s.images || {}), image: !!s.image,
+          thumb: !!presetThumb(c.id, k), voice: ((s.tts || {}).gemini || {}).voice || '', own_voice: !!(sts[k] || {}).tts, in_project: used.has(`${c.id}|${k}`) }; }),
+        variants: Object.keys(m.images || {}), thumb: !!presetThumb(c.id, def), voice: ((m.tts || {}).gemini || {}).voice || '', notes: m.notes || [], in_project: have.has(c.id) };
+    }) };
   }
-  // 作品に写す：立ち絵 → <素材の根>/assets/characters/<id>/、設定の文書 → <作品>/characters/、characters.json に1人足す（パスは写した先に）
-  function addCharPreset(id, overwrite) {
+  // 作品に写す（画風を 1 つ選ぶ）：その画風の立ち絵 → <素材の根>/assets/characters/<作品の id>/、設定の文書 → <作品>/characters/、characters.json に1人足す（パスは写した先に）。
+  // 作品の id：as（指定）→ そのキャラがまだ作品に無ければ id → 同じ id で別の画風が入っていれば <id>_<画風>（同じキャラを別の画風でも使える）
+  function addCharPreset(id, overwrite, style, as) {
     const pr = readPresets(), c = pr.characters.find(x => x.id === id);
     if (!c) throw KE('srv.presetMissing', { id });
+    const sts = presetStyles(c), sk = style || (c.default_style && sts[c.default_style] ? c.default_style : Object.keys(sts)[0] || '');
+    if (sk && !sts[sk]) throw KE('srv.presetNoStyle', { name: c.name, style: sk, list: Object.keys(sts).join('・') || '-' });
     const { tl, f, d } = projectChars(), root = path.resolve(project, tl.root || '.');
-    const i = d.characters.findIndex(x => x.id === id);
-    if (i >= 0 && !overwrite) throw KE('srv.presetExists', { name: c.name, id });
+    let pid = String(as || '').replace(/[^A-Za-z0-9_-]/g, '');
+    if (!pid) {
+      const ex = d.characters.find(x => x.id === id);
+      pid = ex && ex.from_preset && (ex.from_preset.style || 'default') !== sk && !overwrite ? `${id}_${sk}` : id;
+    }
+    const i = d.characters.findIndex(x => x.id === pid);
+    if (i >= 0 && !overwrite) throw KE('srv.presetExists', { name: c.name, id: pid });
+    const m = presetMerged(c, sk);
     const copy = rel => {
       if (!rel) return '';
-      const dst = `assets/characters/${id}/${path.basename(rel)}`;
-      fs.mkdirSync(path.join(root, 'assets', 'characters', id), { recursive: true });
+      const dst = `assets/characters/${pid}/${path.basename(rel)}`;
+      fs.mkdirSync(path.join(root, 'assets', 'characters', pid), { recursive: true });
       fs.copyFileSync(path.join(presetsDir(), rel), path.join(root, dst));
       return dst;
     };
-    const docs = (c.profile_doc || []).map(rel => {
+    const docs = m.profile_doc.map(rel => {
       const dst = `characters/${path.basename(rel)}`;
       fs.mkdirSync(path.join(project, 'characters'), { recursive: true });
       fs.copyFileSync(path.join(presetsDir(), rel), path.join(project, dst));
       return dst;
     });
-    const ent = { id: c.id, name: c.name, color: c.color, image: copy(c.image), profile: c.profile || '', look: c.look || '', tts: JSON.parse(JSON.stringify(c.tts || {})) };
-    const imgs = Object.fromEntries(Object.entries(c.images || {}).map(([k, v]) => [k, copy(v)]));
+    const label = sk && sk !== 'default' ? styleLabel(pr, sk) : '';
+    const ent = { id: pid, name: pid === id ? c.name : `${c.name}（${label || sk}）`, color: c.color, image: copy(m.image), profile: m.profile || '', look: m.look || '', tts: m.tts };
+    const imgs = Object.fromEntries(Object.entries(m.images || {}).map(([k, v]) => [k, copy(v)]));
     if (Object.keys(imgs).length) ent.images = imgs;
     if (docs.length) ent.profile_doc = docs;
-    if ((c.notes || []).length) ent.notes = c.notes;
-    ent.from_preset = { id: c.id, built: pr.built || '' };
+    if (m.notes.length) ent.notes = m.notes;
+    ent.from_preset = Object.assign({ id: c.id, built: pr.built || '' }, sk && sk !== 'default' ? { style: sk } : {});
     if (i >= 0) d.characters[i] = ent; else d.characters.push(ent);
     fs.writeFileSync(f, JSON.stringify(d, null, 1) + '\n');
-    log(`キャラのプリセットを写した：${c.name}（${id}）`);
-    return { ok: true, id, name: c.name };
+    log(`キャラのプリセットを写した：${c.name}（${pid}${label ? '・' + label : ''}）`);
+    return { ok: true, id: pid, name: ent.name, style: sk, style_label: label };
   }
   // ---- 編集画面の状態を Claude に（状態フォルダの state.json と、止めたときの1コマ current_frame.jpg）----
   let lastFrame = null;
@@ -421,8 +460,11 @@ function start(opts) {
   // 動画化のジョブ：開始・終了の絵＋動画のプロンプト（参照を開く）→ アダプタ（H3 なら tools/h3_jobs.py build）でエンジンの決まりを当てる → ジョブ係がエンジンのキューに置く
   // ここに残すのはエンジンに依らないこと：参照を開く・声の参照の場所と長さ・出力の名前（_t<n>）・シード・ジョブの id と状態（applied は /api/jobs/<id>/applied）
   async function createVideoJob(o) {
-    const c = o.clip, v = c.video || {}, engine = v.engine || ENGINES.default.video;
+    const c = o.clip, v = c.video || {};
     const ctx = planCtx(c.id, 'video'); ctx.clip = c;
+    // エンジン：予定の video.engine → 作品の settings.video_engine（作品の既定）→ tools/engines.json の既定（編集画面の plan.js の videoEngine と同じ順）
+    const pve = ((ctx.tl || {}).settings || {}).video_engine;
+    const engine = v.engine || (ENGINES.engines[pve] && ENGINES.engines[pve].kind === 'video' ? pve : '') || ENGINES.default.video;
     const r = require('./plan_refs').resolve(v.prompt || '', ctx);
     if (r.errors.length) throw KE('srv.refErrors', { list: r.errors.join(' / ') });
     const start = (c.start_frame || {}).src, end = (c.end_frame || {}).src, abs = x => (x ? path.join(ctx.root, x) : null);
@@ -575,7 +617,7 @@ function start(opts) {
   const writeProjectEnv = () => {
     try {
       const l = renderer.local || {};
-      const r = require('./project_env').write(project, { stateName: STATE_NAME, renderPython: l.python, ffmpegDir: l.ffmpegDir, blender: blenderPath, language: lang, by: 'server' });
+      const r = require('./project_env').write(project, { stateName: STATE_NAME, renderPython: l.python, ffmpegDir: l.ffmpegDir, blender: blenderPath, pih3: pih3Dir, language: lang, by: 'server' });
       if (r.written.length) log(`作品の ${STATE_NAME}/ に書いた：${r.written.join('・')}`);
     } catch (e) { log(`作品の ${STATE_NAME}/ に env.json などを書けない：${e.message}`); }
   };
@@ -1151,7 +1193,44 @@ function start(opts) {
     ttsOut.add(out);
     let r; try { r = await runTts(Object.assign({}, request, { out, voicevox_url: voicevoxUrl() }, fs.existsSync(dict) ? { dictionary: dict } : {})); } finally { ttsOut.delete(out); }
     if (!r.ok) return r;
-    return { ok: true, id: `t${k}`, src: path.relative(root, out).split(path.sep).join('/'), dur: r.dur };
+    const rel = f => path.relative(root, f).split(path.sep).join('/');
+    return Object.assign({ ok: true, id: `t${k}`, src: rel(out), dur: r.dur }, r.raw && fs.existsSync(r.raw) ? { raw: rel(r.raw) } : {});
+  }
+  // 🗣 セリフの速さを、作り直さずに変える（2026-11-29）：テイクの元の音（raw。生成のときに残したもの）に速さをかけ直して、新しい名前の音にする。
+  // 名前は <元の音の名前>_s<速さ×100>.wav（同じ元の音・同じ速さなら同じ中身なので、あれば使う。上書きしない）。速さが 1 なら元の音そのもの
+  function ttsRetempo(raw, tempo) {
+    const root = path.resolve(project, readTimeline().root || '.');
+    const rawAbs = path.resolve(root, String(raw || ''));
+    const voiceDir = path.join(root, 'assets', 'voice') + path.sep;
+    if (!rawAbs.startsWith(voiceDir) || !/\.raw\.wav$/i.test(rawAbs) || !fs.existsSync(rawAbs)) return Promise.resolve({ ok: false, error: $t('tts.tempoNoRaw') });
+    const v = Math.max(0.5, Math.min(2, +tempo || 1));
+    const out = rawAbs.replace(/\.raw\.wav$/i, `_s${Math.round(v * 100)}.wav`);
+    return new Promise(ok => {
+      const p = track(require('child_process').execFile(toolsPython(), ['-X', 'utf8', path.join(ROOT, 'tools', 'tts_gen.py'), 'retempo'],
+        { timeout: 120000, windowsHide: true, maxBuffer: 1 << 20 }, (e, stdout) => {
+          let r; try { r = JSON.parse(String(stdout).trim().split(/\r?\n/).pop()); } catch (err) { r = { ok: false, error: String((e && e.message) || stdout).slice(-800) }; }
+          if (r.ok) r = { ok: true, src: path.relative(root, r.out).split(path.sep).join('/'), dur: r.dur, tempo: v };
+          ok(r);
+        }));
+      p.stdin.end(JSON.stringify({ raw: rawAbs, out, tempo: v }));
+    });
+  }
+  // API の tts-tempo：クリップの速さ（tempo）を書いて、選んでいるテイクに元の音からかけ直す（編集画面の「速さ（生成のあと）」の欄と同じ）
+  async function ttsTempoClip(id, tempo) {
+    const c0 = needClip(readTimeline(), id, 'tts').clip;
+    const v = tempo === '' || tempo == null ? null : Math.max(0.5, Math.min(2, +tempo));
+    const probe = JSON.parse(JSON.stringify(c0)); if (v == null) delete probe.tempo; else probe.tempo = v;
+    const target = OPS.ttsTempo(probe, charsOf());
+    const k = (c0.takes || []).find(x => x.id === c0.activeTake);
+    let j = null;
+    if (k && k.raw) { j = await ttsRetempo(k.raw, target); if (!j.ok) return { ok: false, error: j.error }; }
+    const r = await withTimeline(tl => {
+      const f = OPS.findClip(tl, id); if (!f) return { abort: true, error: $t('srv.op.noClip', { id, type: 'tts' }) };
+      if (v == null) delete f.clip.tempo; else f.clip.tempo = v;
+      if (j) OPS.ttsApplyTempo(f.clip, k.id, j);
+    });
+    return Object.assign(r, { clip: id, tempo: target, take: k ? k.id : null, retimed: !!j, src: j && j.src, dur: j && j.dur,
+      message: j ? $t('tts.tempoApplied', { id: k.id, t: target, sec: (+j.dur).toFixed(2) }) : $t(k ? 'tts.tempoNoRaw' : 'tts.tempoNextOnly') });
   }
   // 1本生成してテイクに入れる（編集画面の「生成」・「作り直す」と同じ：ops.ttsRequest → 生成 → ops.ttsAddTake）
   async function ttsClip(id) {
@@ -1542,6 +1621,11 @@ function start(opts) {
         const r = await ttsGenerate(q.clip, q.request, q.taken);
         return send(res, r.ok ? 200 : 500, r);
       }
+      // 🗣 セリフの速さを作り直さずに変える：元の音からかけ直した音を作るだけ（テイクに入れるのは編集画面）・API の tts-tempo（サーバーがテイクに入れる）
+      if (p === '/api/tts/tempo' && req.method === 'POST') {
+        const q = JSON.parse((await readBody(req, 1 << 16)).toString('utf8') || '{}');
+        try { return send(res, 200, q.clip && q.op ? await ttsTempoClip(String(q.clip), q.tempo) : await ttsRetempo(q.raw, q.tempo)); } catch (e) { return send(res, 200, { ok: false, error: E(e) }); }
+      }
       // 🗣 セリフの声を API から（tools/mittler_api.py の tts・tts-all。2026-11-15）：生成して、テイクに入れるところまでサーバーが（editor/ops.js の ttsRequest・ttsAddTake＝編集画面の「生成」と同じ）
       if (p === '/api/tts/clip' && req.method === 'POST') {
         const q = JSON.parse((await readBody(req, 1 << 16)).toString('utf8'));
@@ -1602,7 +1686,7 @@ function start(opts) {
       }
       const um = /^\/api\/ui\/(ui_[0-9a-f]+)\/done$/.exec(p);
       if (um && req.method === 'POST') { const f = uiWait.get(um[1]); const r = JSON.parse((await readBody(req, 1 << 20)).toString('utf8') || '{}'); if (f) f(r); return send(res, 200, { ok: !!f }); }
-      if (p === '/api/annotate' && req.method === 'POST') {  // ✏️ 書き込んだ画面を保存して、VS Code の中なら Claude Code の入力欄にフォーカス
+      if (p === '/api/annotate' && req.method === 'POST') {  // ✏️ 書き込んだ画面を保存して、VS Code の中で設定 mittler.annotate.focusClaudeCode が true なら Claude Code の入力欄にフォーカス（extension.js）
         try {
           const meta = saveAnnotation(JSON.parse((await readBody(req, 64 << 20)).toString('utf8')));
           let handed = false;
@@ -1625,10 +1709,15 @@ function start(opts) {
       }
       // キャラ設定のプリセット（このリポジトリの隣の presets/characters）：一覧・小さい絵・作品に写す
       if (p === '/api/presets/characters' && req.method === 'GET') return send(res, 200, listCharPresets());
-      if (p === '/api/presets/thumb') { const id = String(url.searchParams.get('id') || '').replace(/[^A-Za-z0-9_-]/g, ''); if (!presetsDir()) return send(res, 404, { error: 'no presets' }); return sendFile(req, res, path.join(presetsDir(), 'thumbs', id + '.jpg')); }
+      if (p === '/api/presets/thumb') {  // 画風ごとの小さい絵 thumbs/<id>/<画風>.jpg（無ければ前の形の thumbs/<id>.jpg）
+        const id = String(url.searchParams.get('id') || '').replace(/[^A-Za-z0-9_-]/g, ''), st = String(url.searchParams.get('style') || '').replace(/[^A-Za-z0-9_-]/g, '');
+        if (!presetsDir()) return send(res, 404, { error: 'no presets' });
+        const f = presetThumb(id, st || 'default'); if (!f) return send(res, 404, { error: 'no thumb' });
+        return sendFile(req, res, f);
+      }
       if (p === '/api/presets/characters/add' && req.method === 'POST') {
         const o = JSON.parse((await readBody(req)).toString('utf8'));
-        try { return send(res, 200, addCharPreset(String(o.id || ''), !!o.overwrite)); } catch (e) { return send(res, 200, { ok: false, error: E(e) }); }
+        try { return send(res, 200, addCharPreset(String(o.id || ''), !!o.overwrite, String(o.style || ''), String(o.as || ''))); } catch (e) { return send(res, 200, { ok: false, error: E(e) }); }
       }
       if (p === '/api/analyze' && req.method === 'GET') return send(res, 200, { jobs: anJobs, kinds: ANALYZE_KINDS, labels: AK.labels, labels_en: AK.labels_en || {} });  // labels_en：英語の画面のメニューの名前
       if (p === '/api/analyze' && req.method === 'POST') {
