@@ -130,7 +130,7 @@
       <div class="form"><label>${$t('trk.name')}</label><input data-k="label" type="text" value="${esc(c.label || '')}">
         ${movable ? `<label>${$t('f.start')}</label><input data-k="start" type="number" step="${1 / fps()}" value="${r3(c.start)}">
         <label>${$t('f.dur')}</label><input data-k="dur" type="number" step="${1 / fps()}" min="${1 / fps()}" value="${r3(c.dur)}">` : ''}
-        <label>${T('in')}</label><input data-k="in" type="number" step="0.01" min="0" value="${r3(c.in || 0)}" ${pts ? `disabled title="${esc(T('inNo'))}"` : ''}>
+        <label title="${esc($t('f.in.tip'))}">${T('in')}</label><input data-k="in" type="number" step="0.01" min="0" value="${r3(c.in || 0)}" ${pts ? `disabled title="${esc(T('inNo'))}"` : ''}>
         <label>${T('speed')}</label><input data-k="speed" type="number" step="0.05" min="0.05" value="${r3(c.speed || 1)}" ${c.warp ? `disabled title="${esc(T('speedNo'))}"` : ''}>
         <label title="${esc(T('upscale.tip1'))}">${T('upscale')}</label><select data-k="upscale" title="${esc(T('upscale.tip2'))}">
           ${[['', T('up.work', { v: upWork() })], ['anime', T('up.anime')], ['real', T('up.real')]].map(([v, n]) => `<option value="${v}" ${(c.upscale || '') === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
@@ -138,25 +138,23 @@
       ${clipGradeHTML(c)}
       ${window.MITTLER_CUTMETA ? MITTLER_CUTMETA.clipHTML(c) : ''}
       ${movable ? stretchHTML(c) : ''}
-      <div class="planSec"><h3>${T('beatSync')}</h3>
+      <div class="planSec"><h3 title="${esc(T('beatSync.tip') + (pts ? '\n\n' + T('help') : ''))}">${T('beatSync')}</h3>
         ${pts && c.warp.auto && c.warp.auto.note ? `<div class="empty">${MITTLER_ICON('sticky-note')} ${esc(c.warp.auto.note)}</div>` : ''}
         ${!c.warp ? `<div class="empty">${T('constant', { s: r3(c.speed || 1) })}</div>` : ''}
         ${file ? `<div class="empty">${T('file1')}<code>${esc(c.warp)}</code>${T('file2')}</div>` : ''}
-        ${c.warp ? `<canvas class="wgraph" height="256"></canvas><div class="wread empty">&nbsp;</div>` : ''}
-        ${pts ? `<div class="empty whelp">${T('help')}</div>` : ''}
+        ${c.warp ? `<canvas class="wgraph" height="256"${pts ? ` title="${esc(T('help'))}"` : ''}></canvas><div class="wread empty">&nbsp;</div>` : ''}
         <div class="btns">
           <button class="primary" data-act="auto">${T(pts && c.warp.auto ? 'redo' : 'auto')}</button>
           ${!c.warp ? `<button data-act="manual">${T('manual')}</button>` : ''}
           ${file ? `<button data-act="topts">${T('topts')}</button>` : ''}
           ${c.warp ? `<button data-act="clear">${T('clear')}</button>` : ''}
           <span class="jobst"></span></div>
-        <details class="wauto"${pts ? '' : ' open'}><summary class="empty">${T('settings')}</summary><div class="form">
-          ${AUTO_FIELDS.map(([k, st]) => `<label>${T('a.' + k)}</label><input data-a="${k}" type="number" step="${st}" value="${a[k]}">`).join('')}
+        <details class="wauto"${pts ? '' : ' open'}><summary class="empty" title="${esc(T('advNote', { s: r3(c.speed || 1), n: clipBeats(c, false).length }))}">${T('settings')}</summary><div class="form">
+          ${AUTO_FIELDS.map(([k, st]) => `<label${k === 'lam' ? ` title="${esc(T('a.lam.tip'))}"` : ''}>${T('a.' + k)}</label><input data-a="${k}" type="number" step="${st}" value="${a[k]}">`).join('')}
           <label>${T('a.half')}</label><input data-a="half" type="checkbox" ${a.half ? 'checked' : ''}>
           <label>${T('a.end')}</label><input data-a="end" type="checkbox" ${a.end ? 'checked' : ''}>
-        </div><label class="mlab">${T('adv')}</label>
-        <textarea data-adv rows="3" spellcheck="false">${esc(JSON.stringify(advOf(a)))}</textarea>
-        <div class="empty">${T('advNote', { s: r3(c.speed || 1), n: clipBeats(c, false).length })}</div></details>
+        </div><label class="mlab" title="${esc(T('adv.tip'))}">${T('adv')}</label>
+        <textarea data-adv rows="3" spellcheck="false">${esc(JSON.stringify(advOf(a)))}</textarea></details>
       </div>
       <details><summary class="empty">${T('json')}</summary><pre>${esc(JSON.stringify(c, null, 2))}</pre></details>`;
     el.querySelector('[data-act="off"]').onclick = () => change(() => { if (c.disabled) delete c.disabled; else c.disabled = true; });

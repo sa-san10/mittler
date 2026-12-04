@@ -23,8 +23,6 @@
   const newPlan = t => ({ id: uid('plan'), type: 'plan', start: t, dur: 5, label: '', start_frame: blankFrame(), end_frame: blankFrame(),
     video: { prompt: '', engine: videoEngine(), takes: [], activeTake: null } });
   const images = () => (((S.assets || {}).images) || []).map(x => x.path);
-  // 絵・動画の URL に S.assetVer（外でファイルが変わった回数）を付ける：同じ名前で上書きされても、ブラウザが覚えている古い絵を出さない
-  const mediaUrl = p => rootUrl(p) + (S.assetVer ? '?v=' + S.assetVer : '');
   const KIND_ICON = { char: 'user', image: 'image', frame: 'film', style: 'palette', audio: 'volume-2' };  // Lucide のアイコン
   const charOpts = () => ((S.chars && S.chars.characters) || []).map(ch => `<option value="${esc(ch.id)}">${esc($t('vv.speakerStyle', { name: ch.name, style: ch.id }))}</option>`).join('');
   // 参照のチップ：サーバーで @import を読んでもらい（server/plan_refs.js）、サムネと番号（参照画像N）、だめなものは赤で
@@ -34,7 +32,7 @@
     try { r = await (await api('/api/plan/resolve', { method: 'POST', body: JSON.stringify({ clip: c, which, text }), headers: { 'Content-Type': 'application/json' } })).json(); }
     catch (e) { box.innerHTML = ''; return; }
     if (!r.imports) { box.innerHTML = ''; return; }
-    box.innerHTML = r.imports.map(im => `<span class="chip${im.error ? ' bad' : im.warn ? ' warn' : ''}" title="${esc(im.error || im.warn || im.text || im.src)}">${im.image ? `<img src="${rootUrl(im.image)}">` : ''}${MITTLER_ICON(KIND_ICON[im.kind] || 'triangle-alert')} ${esc(im.alias || im.src)}${im.n ? `<b>${im.n}</b>` : ''}</span>`).join('')
+    box.innerHTML = r.imports.map(im => `<span class="chip${im.error ? ' bad' : im.warn ? ' warn' : ''}" title="${esc(im.error || im.warn || im.text || im.src)}">${im.image ? `<img loading="lazy" src="${imgThumbUrl(im.image, 96)}">` : ''}${MITTLER_ICON(KIND_ICON[im.kind] || 'triangle-alert')} ${esc(im.alias || im.src)}${im.n ? `<b>${im.n}</b>` : ''}</span>`).join('')
       + (which !== 'video' && r.refs.length > (r.max_refs || 5) ? `<span class="chip bad" title="${esc($t('pl.tooMany.tip', { n: r.max_refs || 5 }))}">${$t('pl.tooMany', { n: r.max_refs || 5 })}</span>` : '');
     sec.dataset.prompt = r.prompt || '';
   }
@@ -78,14 +76,14 @@
     const opts = [`<option value="">${$t('pl.none')}</option>`].concat(images().map(p => `<option ${p === fr.src ? 'selected' : ''}>${esc(p)}</option>`));
     if (fr.src && !images().includes(fr.src)) opts.push(`<option selected>${esc(fr.src)}</option>`);
     return `<div class="planSec" data-which="${which}"><h3>${title}</h3>
-      ${fr.src ? `<img class="pthumb" src="${mediaUrl(fr.src)}">` : `<div class="empty">${$t('pl.noImage')}</div>`}
+      ${fr.src ? `<img class="pthumb" loading="lazy" src="${imgThumbUrl(fr.src, 240)}">` : `<div class="empty">${$t('pl.noImage')}</div>`}
       <div class="form"><label>${$t('pl.image')}</label><select data-f="src">${opts.join('')}</select>
         <label>${$t('pl.imgEngine')}</label><select data-fe="engine"><option value="">${esc(projEng ? $t('pl.imgEngine.project', { e: projEng }) : $t('pl.imgEngine.default'))}</option>${IMAGE_ENGINES.map(([k, n]) => `<option value="${k}" ${k === fr.engine ? 'selected' : ''}>${esc($t(n))}</option>`).join('')}</select>
         ${eng === 'openai' ? `<label>${$t('pl.imgModel')}</label><input data-fe="model" type="text" list="oaModels_${which}" value="${esc(fr.model || '')}" placeholder="${esc($t('pl.imgModel.ph'))}"><datalist id="oaModels_${which}">${OPENAI_MODELS.map(m => `<option value="${m}">`).join('')}</datalist>
         <label>${$t('pl.imgQuality')}</label><select data-fe="quality"><option value="">${esc($t('pl.imgQuality.default'))}</option>${OPENAI_QUALITIES.map(q => `<option ${q === fr.quality ? 'selected' : ''}>${q}</option>`).join('')}</select>` : ''}
         ${eng === 'nanobanana' ? `<label>${$t('pl.imgModel')}</label><input data-fe="model" type="text" list="nbModels_${which}" value="${esc(fr.model || '')}" placeholder="${esc($t('pl.nbModel.ph'))}"><datalist id="nbModels_${which}">${GEMINI_MODELS.map(m => `<option value="${m}">`).join('')}</datalist>
         <label>${$t('pl.imgSize')}</label><select data-fe="quality"><option value="">${esc($t('pl.nbSize.default'))}</option>${GEMINI_SIZES.map(q => `<option ${q === fr.quality ? 'selected' : ''}>${q}</option>`).join('')}</select>` : ''}</div>
-      <label class="mlab">${$t('pl.imgPrompt')}</label>
+      <label class="mlab" title="${esc($t('pl.imgPrompt.tip'))}">${$t('pl.imgPrompt')}</label>
       <textarea data-f="prompt" spellcheck="false">${esc(fr.prompt || '')}</textarea>
       <div class="chips"></div>
       <div class="form"><label>${$t('pl.addRef')}</label><select class="addChar"><option value="">${$t('pl.addChar')}</option>${charOpts()}</select></div>
@@ -96,7 +94,7 @@
   function takesHTML(fr) {
     const ts = fr.takes || []; if (!ts.length) return '';
     return `<div class="ptakes">${ts.map(k => `<div class="ptake${k.src === fr.src ? ' on' : ''}" data-take="${esc(k.id)}" title="${esc((k.warnings || []).join('\n') || k.id)}">
-      <img src="${mediaUrl(k.src)}"><span>${esc(k.id)}${(k.warnings || []).length ? ' ' + MITTLER_ICON('triangle-alert') : ''}</span></div>`).join('')}</div>`;
+      <img loading="lazy" src="${imgThumbUrl(k.src, 96)}"><span>${esc(k.id)}${(k.warnings || []).length ? ' ' + MITTLER_ICON('triangle-alert') : ''}</span></div>`).join('')}</div>`;
   }
   // 動画のテイク：押して選ぶ（採用する前でも、タイムラインのこの場所に選んだテイクが映る）・サムネか ▶ で、生成した動画そのものを真ん中のプレビューで再生（音つき。
   // 止める・位置・閉じるはサムネの側）・「採用」で 🎞️ 映像トラックの同じ時間に映像クリップを置く（採用済みならその映像クリップを差しかえる）
@@ -104,13 +102,12 @@
     const ts = v.takes || []; if (!ts.length) return '';
     const ad = v.adopted && findClip(v.adopted);
     return `<div class="vtakes">${ts.map(k => `<div class="vtake${k.id === v.activeTake ? ' on' : ''}" data-take="${esc(k.id)}" title="${esc($t('pl.vtake.tip'))}">
-      <input type="radio" ${k.id === v.activeTake ? 'checked' : ''}><img class="vthumb" src="/api/takethumb?src=${encodeURIComponent(k.src)}&token=${TOKEN}" alt="" title="${esc($t('pl.vplay.tip'))}">
+      <input type="radio" ${k.id === v.activeTake ? 'checked' : ''}><img class="vthumb" loading="lazy" src="/api/takethumb?src=${encodeURIComponent(k.src)}${S.assetVer ? '&a=' + S.assetVer : ''}&token=${TOKEN}" alt="" title="${esc($t('pl.vplay.tip'))}">
       <button class="vplay" title="${esc($t('pl.vplay.tip'))}">${MITTLER_ICON('play')}</button>
       <span>${esc(k.id)}${$t('sep.list')}${esc($t('as.sec', { s: (+k.dur || 0).toFixed(2) }))}${k.draft ? `${$t('sep.list')}<b class="draftTag">${esc($t('pl.draftTag', { n: k.steps || '' }))}</b>` : ''}${k.seed != null ? `${$t('sep.list')}${esc($t('pl.seedTag', { n: k.seed }))}` : ''}${(k.warnings || []).length ? ' ' + MITTLER_ICON('triangle-alert') : ''}</span>
       <button class="adopt">${$t(ad && ad.clip.src && ad.clip.src[0] === k.src ? 'pl.adopted' : 'pl.adopt')}</button>
       <span class="vctl" hidden><input type="range" min="0" max="1000" value="0" title="${esc($t('pl.vseek.tip'))}"><span class="vtime"></span>
-        <button class="vclose" title="${esc($t('pl.vclose.tip'))}">${MITTLER_ICON('x')}</button></span></div>`).join('')}</div>
-      <div class="tdim">${$t('pl.vtakesNote')}</div>`;
+        <button class="vclose" title="${esc($t('pl.vclose.tip'))}">${MITTLER_ICON('x')}</button></span></div>`).join('')}</div>`;
   }
   // テイクの動画を真ん中のプレビューで見る（#takeView。タイムラインの絵の上に重ねる）。操作はテイクの行（▶／一時停止・位置・閉じる）。
   // タイムラインを再生する・時刻を動かすと閉じる（editor.js の setPlaying・seek）
@@ -252,27 +249,25 @@
   function inspect(c, f) {
     const el = $('sel'); el.className = '';
     const v = c.video || {};
-    el.innerHTML = `<div class="metaRow"><b>${$t('pl.title')}</b>${esc(f.track.name || f.track.id)}</div>
+    el.innerHTML = `<div class="metaRow"><b title="${esc($t('pl.previewNote'))}">${$t('pl.title')}</b>${esc(f.track.name || f.track.id)}</div>
       <div class="btns"><button data-act="off">${$t(c.disabled ? 'sel.enable' : 'sel.disable')}</button><button data-act="del">${$t('sel.delete')}</button></div>
       <div class="form"><label>${$t('trk.name')}</label><input data-k="label" type="text" value="${esc(c.label || '')}" placeholder="${esc($t('pl.label.ph'))}">
         <label>${$t('f.start')}</label><input data-k="start" type="number" step="${1 / fps()}" value="${+c.start.toFixed(3)}">
         <label>${$t('f.dur')}</label><input data-k="dur" type="number" step="${1 / fps()}" min="${1 / fps()}" value="${+c.dur.toFixed(3)}"></div>
       ${frameSec(c, 'start_frame', $t('pl.startFrame'))}
       ${frameSec(c, 'end_frame', $t('pl.endFrame'))}
-      <div class="planSec" data-which="video"><h3>${$t('pl.video')}</h3>
+      <div class="planSec" data-which="video"><h3 title="${esc($t('pl.h3Note') + '\n\n' + $t('pl.vtakesNote'))}">${$t('pl.video')}</h3>
         <div class="form"><label>${$t('tts.engine')}</label><select data-v="engine">${ENGINES.map(([k, n]) => `<option value="${k}" ${k === (v.engine || videoEngine()) ? 'selected' : ''}>${esc($t(n))}</option>`).join('')}</select></div>
-        <label class="mlab">${esc($t('pl.videoPrompt'))}</label>
+        <label class="mlab" title="${esc($t('pl.videoPrompt.tip'))}">${esc($t('pl.videoPrompt'))}</label>
         <textarea data-v="prompt" spellcheck="false">${esc(v.prompt || '')}</textarea>
         <div class="chips"></div>
         <div class="form"><label>${$t('pl.addRef')}</label><select class="addChar"><option value="">${$t('pl.addChar')}</option>${charOpts()}</select></div>
         <div class="btns"><button class="gen primary">${$t('pl.genVideo')}</button><button class="gen draft" title="${esc($t('pl.draft.tip'))}">${$t('pl.draft')}</button><button class="genStop" hidden>${$t('pl.stop')}</button><span class="jobst"></span></div>
-        <div class="form"><label>${$t('pl.seed')}</label><span class="seedRow"><span class="seedv">${v.seed != null ? esc(v.seed) : $t('pl.seedAuto')}</span><button class="reseed" title="${esc($t('pl.reseed.tip'))}">${$t('pl.reseed')}</button></span>
+        <div class="form"><label title="${esc($t('pl.seed.tip'))}">${$t('pl.seed')}</label><span class="seedRow"><span class="seedv" title="${esc($t('pl.seed.tip'))}">${v.seed != null ? esc(v.seed) : $t('pl.seedAuto')}</span><button class="reseed" title="${esc($t('pl.reseed.tip'))}">${$t('pl.reseed')}</button></span>
           <label>${$t('pl.draftSteps')}</label><input class="dsteps" type="number" min="4" max="40" step="1" value="${esc(v.draft_steps || 10)}"></div>
-        <div class="tdim">${$t('pl.h3Note')}</div>
         ${videoTakesHTML(v)}</div>
       ${clipGradeHTML(c)}
-      ${window.MITTLER_CUTMETA ? MITTLER_CUTMETA.clipHTML(c) : ''}
-      <div class="tdim">${$t('pl.previewNote')}</div>`;
+      ${window.MITTLER_CUTMETA ? MITTLER_CUTMETA.clipHTML(c) : ''}`;
     bindClipGrade(el, c);  // 🎨 クリップの色（editor.js）
     if (window.MITTLER_CUTMETA) MITTLER_CUTMETA.bindClip(el, c);  // ✂ この範囲をカットにする・採用するときカットも（cutmeta.js）
     el.querySelector('[data-act="off"]').onclick = () => change(() => { if (c.disabled) delete c.disabled; else c.disabled = true; });

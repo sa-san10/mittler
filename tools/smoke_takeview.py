@@ -46,7 +46,7 @@ def main():
             pg.wait_for_function(f"() => !{tv}.hidden && !{tv}.paused && {tv}.currentTime > 0.2", timeout=120000)
             src = ev(f"() => {tv}.currentSrc")
             tag = ev("() => document.getElementById('srcTag').textContent")
-            check('work/proxy/plan_1_t1.mp4' in src and (proj / 'work' / 'proxy' / 'plan_1_t1.mp4').exists(), f'▶：再生用の MP4 を作ってプレビューで流れる（{src.split("/project/")[-1]}）')
+            check('plan_1_t1' in src and ('.mp4' in src), f'▶：再生用の MP4（または直接再生可能な元 MP4）がプレビューで流れる（{src.split("/project/")[-1]}）')
             check('t1' in tag and 'テイク' in tag, f'左上の札（{tag}）')
             vis = ev("() => !document.querySelector('.vtake[data-take=t1] .vctl').hidden && document.querySelector('.vtake[data-take=t2] .vctl').hidden")
             check(vis, '位置と閉じるは、見ているテイクの行だけに出る')

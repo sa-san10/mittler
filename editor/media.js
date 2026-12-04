@@ -42,7 +42,7 @@
     if (c.type === 'image') { inspectImage(c, f); return true; }
     return false;
   };
-  const head = (c, f, title) => `<div class="metaRow"><b>${title}</b>${esc(f.track.name || f.track.id)}</div>
+  const head = (c, f, title, tip) => `<div class="metaRow"><b${tip ? ` title="${esc(tip)}"` : ''}>${title}</b>${esc(f.track.name || f.track.id)}</div>
     <div class="btns"><button data-act="off">${$t(c.disabled ? 'sel.enable' : 'sel.disable')}</button><button data-act="del">${$t('sel.delete')}</button></div>`;
   function bindHead(el, c) {
     el.querySelector('[data-act="off"]').onclick = () => change(() => { if (c.disabled) delete c.disabled; else c.disabled = true; });
@@ -50,7 +50,7 @@
   }
   const timeFields = (c, withIn) => `<label>${$t('f.start')}</label><input data-k="start" type="number" step="${1 / fps()}" value="${+c.start.toFixed(3)}">
     <label>${$t('f.dur')}</label><input data-k="dur" type="number" step="${1 / fps()}" min="${1 / fps()}" value="${+c.dur.toFixed(3)}">
-    ${withIn ? `<label>${$t('f.in')}</label><input data-k="in" type="number" step="0.01" min="0" value="${+(c.in || 0).toFixed(3)}">` : ''}`;
+    ${withIn ? `<label title="${esc($t('f.in.tip'))}">${$t('f.in')}</label><input data-k="in" type="number" step="0.01" min="0" value="${+(c.in || 0).toFixed(3)}">` : ''}`;
   function bindNums(el, c, keys) {
     for (const k of keys) {
       const inp = el.querySelector(`[data-k="${k}"]`); if (!inp) continue;
@@ -86,15 +86,15 @@
         <label>${$t('tts.engine')}</label><select data-k="engine"><option value="gemini" ${engine === 'gemini' ? 'selected' : ''}>Gemini TTS</option><option value="voicevox" ${engine === 'voicevox' ? 'selected' : ''}>VOICEVOX</option></select>
         <label title="${esc($t('tts.tempo.tip'))}">${$t('tts.tempo')}</label><input data-k="tempo" type="number" min="0.5" max="2" step="0.05" value="${c.tempo ?? ''}" placeholder="${esc(String((e.ch.tts || {}).tempo ?? 1))}" title="${esc($t('tts.tempo.tip'))}">
       </div>
-      <label class="mlab">${esc($t(engine === 'gemini' ? 'tts.lineGemini' : 'tts.lineVv'))}</label>
+      <label class="mlab" title="${esc($t(engine === 'gemini' ? 'tts.lineGemini' : 'tts.lineVv'))}">${$t('tts.line')}</label>
       <textarea class="ttsText" data-k="text" rows="3">${esc(c.text || '')}</textarea>
-      <label class="mlab">${$t('tts.label')}</label><input class="wide" data-k="label" type="text" value="${esc(c.label || '')}">
-      ${engine === 'gemini' ? `<details open><summary class="empty">${$t('tts.gemSettings')}</summary><div class="form">
+      <label class="mlab" title="${esc($t('tts.label.tip'))}">${$t('tts.label')}</label><input class="wide" data-k="label" type="text" value="${esc(c.label || '')}">
+      ${engine === 'gemini' ? `<details open><summary class="empty" title="${esc($t('tts.gemSettings.tip'))}">${$t('tts.gemSettings')}</summary><div class="form">
         <label>${$t('tts.model')}</label><select data-g="model"><option value="">${charSet(e.gemini.model)}</option>${GEMINI_MODELS.map(m => `<option ${(c.gemini || {}).model === m ? 'selected' : ''}>${m}</option>`).join('')}</select>
         <label>${$t('tts.voice')}</label><select data-g="voice"><option value="">${charSet(((e.ch.tts || {}).gemini || {}).voice || 'Kore')}</option>${GEMINI_VOICES.map(v => `<option ${(c.gemini || {}).voice === v ? 'selected' : ''}>${v}</option>`).join('')}</select>
-      </div><label class="mlab">${$t('tts.style')}</label><textarea data-g="style" rows="3" placeholder="${esc(((e.ch.tts || {}).gemini || {}).style || '')}">${esc((c.gemini || {}).style || '')}</textarea>
-        <label class="mlab">${$t('tts.delivery')}</label><textarea data-k="delivery_style" rows="2" placeholder="${esc($t('tts.delivery.ph'))}">${esc(c.delivery_style || '')}</textarea></details>`
-      : `<details open><summary class="empty">${$t('tts.vvSettings')}</summary><div class="form">
+      </div><label class="mlab" title="${esc($t('tts.style.tip'))}">${$t('tts.style')}</label><textarea data-g="style" rows="3" placeholder="${esc(((e.ch.tts || {}).gemini || {}).style || '')}">${esc((c.gemini || {}).style || '')}</textarea>
+        <label class="mlab" title="${esc($t('tts.delivery.tip'))}">${$t('tts.delivery')}</label><textarea data-k="delivery_style" rows="2" placeholder="${esc($t('tts.delivery.ph'))}">${esc(c.delivery_style || '')}</textarea></details>`
+      : `<details open><summary class="empty" title="${esc($t('tts.vvSettings.tip'))}">${$t('tts.vvSettings')}</summary><div class="form">
         <label>${$t('tts.speaker')}</label><select data-v="speaker"><option value="">${charSet(String(((e.ch.tts || {}).voicevox || {}).speaker ?? $t('tts.unset')))}</option>${spk.map(s => `<option value="${s.id}" ${String((c.voicevox || {}).speaker) === String(s.id) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
         ${VV_KEYS.map(([k, nm, mn, mx, st]) => `<label>${nm}</label><input data-v="${k}" type="number" min="${mn}" max="${mx}" step="${st}" value="${(c.voicevox || {})[k] ?? ''}" placeholder="${((e.ch.tts || {}).voicevox || {})[k] ?? ''}">`).join('')}
         ${spk.length ? '' : `<label></label><span class="empty">${$t('tts.vvDown')}</span>`}
@@ -191,11 +191,10 @@
     const own = k => c.style && c.style[k] !== undefined;
     const lab = (k, n) => `<label${own(k) ? ' class="own"' : ''} title="${esc($t(own(k) ? 'sub.own' : 'sub.inherit'))}">${$t('sub.' + n)}${own(k) ? ' ●' : ''}</label>`;
     const T = k => $t('sub.' + k);
-    el.innerHTML = head(c, f, $t('sub.titleAss')) + `
-      <label class="mlab">${T('text')}</label><textarea data-k="text" rows="3">${esc(c.text || '')}</textarea>
+    el.innerHTML = head(c, f, $t('sub.titleAss'), T('assNote')) + `
+      <label class="mlab" title="${esc(T('text.tip'))}">${T('text')}</label><textarea data-k="text" rows="3">${esc(c.text || '')}</textarea>
       <div class="form">${timeFields(c, false)}</div>
-      <div class="empty">${T('assNote')}</div>
-      <h3>${T('look')} <span class="tdim">${T('lookNote')}</span></h3>
+      <h3 title="${esc(T('lookNote'))}">${T('look')}</h3>
       <div class="form">
         ${lab('size', 'size')}<input data-s="size" type="number" step="1" min="8" value="${st.size}">
         ${lab('color', 'color')}<input data-s="color" type="color" value="${hex(st.color)}">
@@ -210,13 +209,13 @@
         ${lab('valign', 'valign')}<select data-s="valign">${['bottom', 'middle', 'top'].map(v => `<option value="${v}" ${v === st.valign ? 'selected' : ''}>${T('a.' + v)}</option>`).join('')}</select>
       </div>
       <div class="btns"><button id="subAll">${T('resetToProject')}</button></div>
-      <details><summary class="empty">${T('projectLook')}</summary><div class="form">
-        <label>${T('fontname')}</label><input data-a="fontname" type="text" value="${esc(base.b.fontname)}" title="${esc($t('sub.fontname.tip', { dir: base.b.fontsdir }))}">
+      <details><summary class="empty" title="${esc(T('projectLook.tip'))}">${T('projectLook')}</summary><div class="form">
+        <label title="${esc($t('sub.fontname.tip', { dir: base.b.fontsdir }))}">${T('fontname')}</label><input data-a="fontname" type="text" value="${esc(base.b.fontname)}" title="${esc($t('sub.fontname.tip', { dir: base.b.fontsdir }))}">
         <label>${T('size')}</label><input data-a="fontsize" type="number" step="1" min="8" value="${base.b.fontsize}">
         <label>${T('stroke')}</label><input data-a="outline" type="number" step="0.5" min="0" value="${base.b.outline}">
         <label>${T('shadow')}</label><input data-a="shadow" type="number" step="0.5" min="0" value="${base.b.shadow}">
         <label>${T('marginV')}</label><input data-a="margin_v" type="number" step="1" min="0" value="${base.b.margin_v}">
-      </div><div class="empty">${esc($t('sub.fontsdir', { dir: base.b.fontsdir }))}</div></details>`;
+      </div></details>`;
     bindHead(el, c); bindNums(el, c, ['start', 'dur']);
     el.querySelector('[data-k="text"]').onchange = ev => change(() => { c.text = ev.target.value; }, { keepForm: true });
     el.querySelectorAll('[data-s]').forEach(inp => inp.onchange = () => change(() => {
@@ -244,7 +243,7 @@
     const fonts = ((S.assets || {}).fonts || []).map(x => x.path);
     const T = k => $t('sub.' + k);
     el.innerHTML = head(c, f, T('title')) + `
-      <label class="mlab">${T('text')}</label><textarea data-k="text" rows="3">${esc(c.text || '')}</textarea>
+      <label class="mlab" title="${esc(T('text.tip'))}">${T('text')}</label><textarea data-k="text" rows="3">${esc(c.text || '')}</textarea>
       <div class="form">${timeFields(c, false)}
         <label>${T('font')}</label><select data-s="font">${[...new Set([st.font, ...fonts])].map(p => `<option ${p === st.font ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>
         <label>${T('size')}</label><input data-s="size" type="number" step="1" value="${st.size}">
@@ -252,9 +251,9 @@
         <label>${T('stroke')}</label><input data-s="stroke" type="number" step="1" min="0" value="${st.stroke}">
         <label>${T('strokeColor')}</label><input data-s="stroke_color" type="color" value="${hex(st.stroke_color)}">
         <label>${T('strokeAlpha')}</label><input data-s="stroke_alpha" type="number" step="0.05" min="0" max="1" value="${st.stroke_alpha}">
-        <label>${T('align')}</label><select data-s="align">${['center', 'left', 'right'].map(a => `<option ${a === st.align ? 'selected' : ''}>${a}</option>`).join('')}</select>
-        <label>x</label><input data-s="x" type="number" step="1" value="${st.x ?? ''}" placeholder="${esc(T('xPh'))}">
-        <label>${T('y')}</label><input data-s="y" type="number" step="1" value="${st.y ?? ''}" placeholder="${esc($t('sub.yPh', { px: st.margin_v }))}">
+        <label>${T('align')}</label><select data-s="align">${['center', 'left', 'right'].map(a => `<option value="${a}" ${a === st.align ? 'selected' : ''}>${T('a.' + a)}</option>`).join('')}</select>
+        <label title="${esc(T('x.tip'))}">${T('x')}</label><input data-s="x" type="number" step="1" value="${st.x ?? ''}" placeholder="${esc(T('xPh'))}">
+        <label title="${esc(T('y.tip'))}">${T('y')}</label><input data-s="y" type="number" step="1" value="${st.y ?? ''}" placeholder="${esc($t('sub.yPh', { px: st.margin_v }))}">
       </div>
       <div class="btns"><button id="subPos">${T('resetPos')}</button><button id="subAll">${T('resetAll')}</button></div>`;
     bindHead(el, c); bindNums(el, c, ['start', 'dur']);
@@ -284,11 +283,11 @@
 
   function inspectImage(c, f) {
     const el = $('sel'); el.className = '';
-    el.innerHTML = head(c, f, $t('img.title')) + `<img class="ithumb" src="${rootUrl(c.src)}">
+    el.innerHTML = head(c, f, $t('img.title')) + `<img class="ithumb" loading="lazy" src="${imgThumbUrl(c.src, 240)}">
       <div class="metaRow"><b>${$t('au.src')}</b>${esc(c.src)}</div>
       <div class="form">${c.cut == null ? timeFields(c, false) : ''}
         <label>${$t('img.pop')}</label><input data-k="pop" type="checkbox" ${c.pop ? 'checked' : ''}></div>
-      <label class="mlab">${$t('img.camera')}</label><textarea data-k="camera" rows="3">${esc(c.camera ? JSON.stringify(c.camera) : '')}</textarea>
+      <label class="mlab" title="${esc($t('img.camera.tip'))}">${$t('img.camera')}</label><textarea data-k="camera" rows="3">${esc(c.camera ? JSON.stringify(c.camera) : '')}</textarea>
       ${clipGradeHTML(c)}`;
     bindHead(el, c); bindNums(el, c, ['start', 'dur']); bindClipGrade(el, c);  // 🎨 クリップの色（editor.js）
     el.querySelector('[data-k="pop"]').onchange = ev => change(() => { if (ev.target.checked) c.pop = true; else delete c.pop; });
@@ -382,7 +381,7 @@
       <div class="btns">${(isTts || tr.kind === 'subtitle') ? `<button id="trAdd">${T('add')}</button>` : ''}
         <button id="trUp">${T('up')}</button><button id="trDown">${T('down')}</button>
         <button id="trDel" class="${delArmed(tr) ? 'armed' : ''}" title="${esc(T('del.tip'))}">${delLabel(tr)}</button></div>
-      <div class="empty">${T('count', { n: (tr.clips || []).length })}</div>`;
+      <div class="empty"><span class="hasTip" title="${esc(T('count.tip'))}">${T('count', { n: (tr.clips || []).length })}</span></div>`;
     el.querySelectorAll('[data-t]').forEach(inp => inp.onchange = () => change(() => {
       const k = inp.dataset.t;
       if (inp.type === 'checkbox') { if (inp.checked) tr[k] = true; else delete tr[k]; }
@@ -462,7 +461,9 @@
   }
 
   // ---------- 再生中の音（Web Audio）：書き出し版の動画は消音にして、今のタイムラインの TTS・音を鳴らす ----------
-  const AU = { ctx: null, bufs: new Map(), nodes: [], token: 0 };
+  // 同時デコード制限（2本）・再生位置前後ウィンドウの優先プリロード・256 MB バイト LRU・差し替え無効化・onended 解放
+  const AU_CONC = 2, AU_MAX_BYTES = 256 << 20, AU_WIN_BACK = 15, AU_WIN_AHEAD = 60, AU_SCHED_AHEAD = 45;
+  const AU = { ctx: null, bufs: new Map(), totalBytes: 0, nodes: new Set(), token: 0, q: [], running: 0, ver: 0, schedTimer: null, preloadTimer: null };
   function audioClips() {
     const out = [];
     for (const tr of (S.tl && S.tl.tracks) || []) {
@@ -470,43 +471,130 @@
       for (const c of tr.clips || []) {
         if (c.disabled) continue;
         const src = c.type === 'tts' ? (takeOf(c) || {}).src : c.src; if (!src) continue;
-        out.push({ c, url: rootUrl(src), db: (c.gain || 0) + (c.norm || 0) + (tr.gain || 0) });
+        out.push({ c, url: rootUrl(src) + (AU.ver ? '?v=' + AU.ver : ''), db: (c.gain || 0) + (c.norm || 0) + (tr.gain || 0) });
       }
     }
     return out;
   }
-  function buf(url) {
-    if (!AU.bufs.has(url)) AU.bufs.set(url, fetch(url).then(r => r.arrayBuffer()).then(b => ctx().decodeAudioData(b)).catch(() => null));
-    return AU.bufs.get(url);
+  function auEvict(keepUrl) {
+    while (AU.totalBytes > AU_MAX_BYTES && AU.bufs.size > 1) {
+      let removed = false;
+      for (const [u, ent] of AU.bufs) {
+        if (u === keepUrl || !ent.done) continue;
+        AU.totalBytes -= ent.bytes;
+        AU.bufs.delete(u);
+        removed = true;
+        break;
+      }
+      if (!removed) break;
+    }
+  }
+  function auPump() {
+    while (AU.running < AU_CONC && AU.q.length) {
+      const job = AU.q.shift();
+      AU.running++;
+      fetch(job.url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+        .then(b => ctx().decodeAudioData(b))
+        .then(ab => {
+          const ent = AU.bufs.get(job.url);
+          if (ent && ent === job.ent) {
+            ent.done = true; ent.buf = ab; ent.bytes = ab.length * ab.numberOfChannels * 4;
+            AU.totalBytes += ent.bytes;
+            auEvict(job.url);
+          }
+          job.ok(ab);
+        })
+        .catch(() => {
+          if (AU.bufs.get(job.url) === job.ent) AU.bufs.delete(job.url);  // 失敗（null）を恒久キャッシュしない
+          job.ok(null);
+        })
+        .finally(() => { AU.running--; auPump(); });
+    }
+  }
+  function buf(url, urgent = false) {
+    const cur = AU.bufs.get(url);
+    if (cur) {
+      AU.bufs.delete(url); AU.bufs.set(url, cur);  // LRU 更新
+      if (urgent && !cur.done) {
+        const idx = AU.q.findIndex(j => j.url === url);
+        if (idx > 0) AU.q.unshift(AU.q.splice(idx, 1)[0]);  // 再生に使う音をキュー先頭へ昇格
+      }
+      return cur.p;
+    }
+    const ent = { p: null, bytes: 0, done: false, buf: null };
+    ent.p = new Promise(ok => {
+      const job = { url, ent, ok };
+      if (urgent) AU.q.unshift(job); else AU.q.push(job);
+      auPump();
+    });
+    AU.bufs.set(url, ent);
+    return ent.p;
   }
   function ctx() { if (!AU.ctx) AU.ctx = new (window.AudioContext || window.webkitAudioContext)(); return AU.ctx; }
+  function scheduleClip(ac, tok, t0, c0, a) {
+    const c = a.c;
+    buf(a.url, true).then(b => {
+      if (!b || tok !== AU.token) return;
+      const now = ac.currentTime, ph = t0 + (now - c0);  // 読み込みに時間がかかっても、今の位置に合わせて鳴らす
+      if (c.start + c.dur <= ph) return;
+      const off = Math.max(0, ph - c.start), when = now + Math.max(0, c.start - ph) + 0.02, left = c.dur - off;
+      const s = ac.createBufferSource(); s.buffer = b; const g = ac.createGain(); s.connect(g).connect(ac.destination);
+      const lin = db => Math.pow(10, db / 20);
+      if (c.ramp) { const r0 = lin(c.ramp[0] + (c.norm || 0)), r1 = lin(c.ramp[1] + (c.norm || 0)), k = off / c.dur; g.gain.setValueAtTime(r0 + (r1 - r0) * k, when); g.gain.linearRampToValueAtTime(r1, when + left); }
+      else {
+        const base = lin(a.db), fi = c.fade_in || 0, fo = c.fade_out || 0;
+        g.gain.setValueAtTime(fi > off ? base * off / fi : base, when);
+        if (fi > off) g.gain.linearRampToValueAtTime(base, when + (fi - off));
+        if (fo > 0 && left > 0) { const st = Math.max(when, when + left - fo); g.gain.setValueAtTime(base, st); g.gain.linearRampToValueAtTime(0, when + left); }
+      }
+      s.onended = () => { try { s.disconnect(); g.disconnect(); } catch (e) { } AU.nodes.delete(s); };
+      s.start(when, (c.in || 0) + off, Math.max(0.001, left)); AU.nodes.add(s);
+    });
+  }
   window.MITTLER_AUDIO = {
     has: () => !!S.tl && audioClips().length > 0,
-    preload: () => { for (const a of audioClips()) buf(a.url); },
-    start(t0) {
-      const ac = ctx(); ac.resume(); const tok = ++AU.token; const c0 = ac.currentTime;
-      for (const a of audioClips()) {
-        const c = a.c; if (c.start + c.dur <= t0) continue;
-        buf(a.url).then(b => {
-          if (!b || tok !== AU.token) return;
-          const now = ac.currentTime, ph = t0 + (now - c0);  // 読み込みに時間がかかっても、今の位置に合わせて鳴らす
-          if (c.start + c.dur <= ph) return;
-          const off = Math.max(0, ph - c.start), when = now + Math.max(0, c.start - ph) + 0.02, left = c.dur - off;
-          const s = ac.createBufferSource(); s.buffer = b; const g = ac.createGain(); s.connect(g).connect(ac.destination);
-          const lin = db => Math.pow(10, db / 20);
-          if (c.ramp) { const r0 = lin(c.ramp[0] + (c.norm || 0)), r1 = lin(c.ramp[1] + (c.norm || 0)), k = off / c.dur; g.gain.setValueAtTime(r0 + (r1 - r0) * k, when); g.gain.linearRampToValueAtTime(r1, when + left); }
-          else {
-            const base = lin(a.db), fi = c.fade_in || 0, fo = c.fade_out || 0;
-            g.gain.setValueAtTime(fi > off ? base * off / fi : base, when);
-            if (fi > off) g.gain.linearRampToValueAtTime(base, when + (fi - off));
-            if (fo > 0 && left > 0) { const st = Math.max(when, when + left - fo); g.gain.setValueAtTime(base, st); g.gain.linearRampToValueAtTime(0, when + left); }
-          }
-          s.start(when, (c.in || 0) + off, Math.max(0.001, left)); AU.nodes.push(s);
-        });
-      }
+    invalidate() {
+      AU.ver++;
+      AU.bufs.clear(); AU.totalBytes = 0; AU.q = [];
     },
-    stop() { AU.token++; for (const s of AU.nodes) try { s.stop(); } catch (e) { } AU.nodes = []; },
+    preload(at) {
+      const t = at != null ? at : (S.t || 0);
+      const list = audioClips().filter(a => a.c.start + a.c.dur >= t - AU_WIN_BACK && a.c.start <= t + AU_WIN_AHEAD);
+      list.sort((a, b) => Math.abs(a.c.start - t) - Math.abs(b.c.start - t));
+      const seen = new Set();
+      for (const a of list) { if (!seen.has(a.url)) { seen.add(a.url); buf(a.url, false); } }
+    },
+    prime(t0, maxMs = 400) {
+      const near = audioClips().filter(a => a.c.start <= t0 + 0.5 && a.c.start + a.c.dur > t0);
+      if (!near.length) return Promise.resolve();
+      return Promise.race([Promise.all(near.map(a => buf(a.url, true))), new Promise(ok => setTimeout(ok, maxMs))]);
+    },
+    start(t0) {
+      this.stop();
+      const ac = ctx(); ac.resume(); const tok = ++AU.token; const c0 = ac.currentTime;
+      const clips = audioClips().filter(a => a.c.start + a.c.dur > t0).sort((a, b) => a.c.start - b.c.start);
+      const scheduled = new Set();
+      const pumpSched = () => {
+        if (tok !== AU.token) return;
+        const ph = t0 + (ac.currentTime - c0), hi = ph + AU_SCHED_AHEAD;
+        for (const a of clips) {
+          if (scheduled.has(a.c.id)) continue;
+          if (a.c.start > hi) break;
+          if (a.c.start + a.c.dur <= ph) { scheduled.add(a.c.id); continue; }
+          scheduled.add(a.c.id);
+          scheduleClip(ac, tok, t0, c0, a);
+        }
+      };
+      pumpSched();
+      AU.schedTimer = setInterval(pumpSched, 4000);
+    },
+    stop() {
+      AU.token++;
+      clearInterval(AU.schedTimer); AU.schedTimer = null;
+      for (const s of AU.nodes) { s.onended = null; try { s.stop(); s.disconnect(); } catch (e) { } }
+      AU.nodes.clear();
+    },
   };
 
-  window.MITTLER_MEDIA_INIT = () => { addTrackButtons(); if (window.MITTLER_AUDIO.has()) window.MITTLER_AUDIO.preload(); };
+  window.MITTLER_MEDIA_INIT = () => { addTrackButtons(); if (window.MITTLER_AUDIO.has()) window.MITTLER_AUDIO.preload(S.t || 0); };
 })();

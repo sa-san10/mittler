@@ -239,12 +239,26 @@ def main(work):
             pg.evaluate("() => MITTLER_EDITOR.select('se')"); pg.keyboard.press('Control+c'); pg.wait_for_timeout(150)
             check(ok1 and hint.startswith(NOPE) and NOPE not in hint0 and not paste.is_disabled() and not (paste.get_attribute('title') or '').startswith(NOPE),
                   f'ボタン：押せないボタンに理由（ツールチップと、マウスのそばの札「{hint[:24]}…」。下の説明の欄には出さない）。押せるようになると理由が外れる')
-            # 数の欄の横のコマ番号
+            # 数の欄の横のフレーム番号・フレーム数
             pg.evaluate("() => MITTLER_EDITOR.select('se')"); pg.wait_for_selector('#sel .fhint')
             h = pg.eval_on_selector_all('#sel .fhint', 'els => els.map(e => e.textContent)')
             pg.fill('#sel input[data-k=start]', '1'); pg.keyboard.press('Tab'); pg.wait_for_timeout(400)
             h2 = pg.eval_on_selector_all('#sel .fhint', 'els => els.map(e => e.textContent)')
-            check(h[:2] == ['f15', '30 コマ'] and h2[:2] == ['f30', '30 コマ'], f'数の欄：「開始」「長さ」の横にコマ番号・コマ数（{h[:2]} → 開始を 1 秒に → {h2[:2]}）')
+            check(h[:2] == ['f15', '30 フレーム'] and h2[:2] == ['f30', '30 フレーム'], f'数の欄：「開始」「長さ」の横にフレーム番号・フレーム数（{h[:2]} → 開始を 1 秒に → {h2[:2]}）')
+            # ラベルのホバーでカスタムツールチップ（#mittlerTip）が表示され、離すと閉じて title が戻る
+            in_lab = pg.locator('#sel .form label[title]').first
+            in_title0 = in_lab.get_attribute('title') or ''
+            ib = in_lab.bounding_box()
+            pg.mouse.move(ib['x'] + ib['width'] / 2, ib['y'] + ib['height'] / 2)
+            pg.wait_for_timeout(250)
+            tip_vis = pg.locator('#mittlerTip:not([hidden])').count() == 1
+            tip_txt = pg.inner_text('#mittlerTip') if tip_vis else ''
+            pg.mouse.move(5, 5)
+            pg.wait_for_timeout(100)
+            tip_closed = pg.locator('#mittlerTip:not([hidden])').count() == 0
+            in_title1 = in_lab.get_attribute('title') or ''
+            check(bool(in_title0) and tip_vis and tip_txt == in_title0 and tip_closed and in_title1 == in_title0,
+                  f'ラベルのツールチップ：ホバーで表示・離すと閉じて title が戻る（{tip_txt[:24]}）')
             pg.evaluate("() => { document.activeElement && document.activeElement.blur(); }"); pg.keyboard.press('Control+z')  # 欄の外で（欄の中の Ctrl+Z は欄の文字の取り消し）
             # 短い作品でも幅いっぱい
             wfit = pg.evaluate("() => { const w = document.getElementById('lanesWrap'), l = document.getElementById('lanes'); return [w.clientWidth, l.getBoundingClientRect().width, MITTLER_EDITOR.pps]; }")

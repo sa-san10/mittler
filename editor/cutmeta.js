@@ -206,7 +206,7 @@
     e.preventDefault(); closeMenu();
     const t = snapFrame(timeAt(e)), iel = e.target.closest('.item'), it = iel ? m.items[+iel.dataset.i] : null;
     if (it) selectMeta(m, it);
-    const nm = String(m.name || KIND[m.kind] || m.kind); let h = `<div class="cmh">${esc(it && m.kind === 'cuts' ? $t('cm.menu.headCut', { name: nm, label: lab(it), t: fmt(t) }) : $t('cm.menu.head', { name: nm, t: fmt(t) }))}</div>`;
+    const nm = String(m.name || KIND[m.kind] || m.kind); let h = `<div class="cmh"${m.kind === 'cuts' ? ` title="${esc($t('cm.menu.note'))}"` : ''}>${esc(it && m.kind === 'cuts' ? $t('cm.menu.headCut', { name: nm, label: lab(it), t: fmt(t) }) : $t('cm.menu.head', { name: nm, t: fmt(t) }))}</div>`;
     if (m.kind === 'cuts') {
       if (!m.items.length) h += `<button data-cm="first">${$t('cm.menu.first')}</button>`;
       else if (it) {
@@ -218,7 +218,6 @@
           + `<button data-cm="label">${$t('cm.menu.label')}</button>`
           + `<button data-cm="del" ${m.items.length > 1 ? '' : 'disabled'}>${$t('cm.menu.del')}</button>`;
       } else h += `<div class="tdim">${$t('cm.menu.noCut')}</div>`;
-      h += `<div class="tdim">${$t('cm.menu.note')}</div>`;
     } else {
       h += `<button data-cm="add">${$t('cm.menu.add', { t: fmt(t), name: esc(nm) })}</button>`;
       if (it) h += `<button data-cm="edit">${$t('cm.menu.edit')}</button><button data-cm="delit">${$t('cm.menu.delit')}</button>`;
@@ -248,7 +247,7 @@
     const p = rangePlan(cutsMeta(), c.start, c.start + c.dur);
     const st = p.err ? `<span class="tdim">${esc($t('cm.paren', { x: p.err }))}</span>` : p.kind === 'exist' ? `<span class="tdim">${esc($t('cm.rangeIs', { label: lab(p.it) }))}</span>` : '';
     return `<div class="btns cutfrom"><button data-cutfrom ${p.err || (p.kind === 'exist' && c.type !== 'video') ? 'disabled' : ''} title="${esc($t(c.type === 'video' ? 'cm.cutFrom.tipV' : 'cm.cutFrom.tip'))}">${$t('cm.cutFrom')}</button>${st}</div>`
-      + (c.type === 'plan' ? `<label class="tdim cutadopt"><input type="checkbox" data-cutadopt ${onAdopt() ? 'checked' : ''}> ${$t('cm.cutAdopt')}</label>` : '');
+      + (c.type === 'plan' ? `<label class="tdim cutadopt" title="${esc($t('cm.cutAdopt.tip'))}"><input type="checkbox" data-cutadopt ${onAdopt() ? 'checked' : ''}> ${$t('cm.cutAdopt')}</label>` : '');
   }
   function bindClip(el, c) {
     const b = el.querySelector('[data-cutfrom]'); if (b) b.onclick = () => cutFromClip(c.id);

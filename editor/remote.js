@@ -82,7 +82,7 @@
     select: a => {
       F.remoteAt = Date.now();
       const ids = (a.ids || []).filter(Boolean);
-      if (a.track) { const tr = S.tl.tracks.find(t => t.id === a.track); if (!tr) throw new Error($t('rm.noTrack', { id: a.track })); S.select(null); S.selTrack = tr.id; buildTimeline(); showSel(); S.showPane('sel'); return; }
+      if (a.track) { const tr = S.tl.tracks.find(t => t.id === a.track); if (!tr) throw new Error($t('rm.noTrack', { id: a.track })); S.select(null); S.selTrack = tr.id; markSel(); showSel(); S.showPane('sel'); return; }
       if (!ids.length) { S.select(null); return; }
       for (const id of ids) if (!findClip(id)) throw new Error($t('rm.noClip', { id }));
       S.select(ids[0]); for (const id of ids.slice(1)) S.select(id, true);

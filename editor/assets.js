@@ -8,10 +8,16 @@
   let player = null;
   const fmtS = s => (s == null ? '' : $t('as.sec', { s: (+s).toFixed(1) }));
   const uid = p => p + '_' + Math.random().toString(36).slice(2, 8);
+  let dirty = false, loadingP = null;
   async function load() {
-    try { S.assets = await (await api('/api/assets', { cache: 'no-store' })).json(); } catch (e) { S.assets = {}; }
-    S.fxLibLoaded = false;  // エフェクトのタブを開いたときに、部品の置き場の一覧を読み直す
-    render();
+    if (loadingP) return loadingP;
+    dirty = false;
+    loadingP = (async () => {
+      try { S.assets = await (await api('/api/assets', { cache: 'no-store' })).json(); } catch (e) { S.assets = {}; }
+      S.fxLibLoaded = false;  // エフェクトのタブを開いたときに、部品の置き場の一覧を読み直す
+      render();
+    })().finally(() => { loadingP = null; });
+    return loadingP;
   }
   // 部品の置き場（effects_lib/common）のエフェクトで、作品にまだ無いもの（描画サーバーが META を読む。/api/effects_lib）
   async function loadLib() {
@@ -52,7 +58,7 @@
           <span class="txt">${esc(c.label || c.text || $t('as.emptyLine'))}</span><span class="st">${tk ? tk.id : c.id === cur ? $t('as.generating') : $t('as.notGenerated')}</span></div>`;
       }).join('') : `<div class="empty">${$t('as.noTts')}</div>`);
     } else if (tab === 'images') {
-      body.innerHTML = '<div class="agrid">' + (A.images || []).map(it => `<div class="acell" data-path="${esc(it.path)}" title="${esc(it.path)}"><img loading="lazy" src="${rootUrl(it.path)}"><span>${esc(it.name)}</span></div>`).join('') + '</div>';
+      body.innerHTML = '<div class="agrid">' + (A.images || []).map(it => `<div class="acell" data-path="${esc(it.path)}" title="${esc(it.path)}"><img loading="lazy" src="${imgThumbUrl(it.path, 160)}"><span>${esc(it.name)}</span></div>`).join('') + '</div>';
     } else if (tab === 'videos') {
       body.innerHTML = (A.videos || []).map(it => `<div class="arow" data-path="${esc(it.path)}" data-dur="${it.dur || 0}"><span class="txt">${esc(it.name)}</span><span class="st">${fmtS(it.dur)}</span></div>`).join('') || `<div class="empty">${$t('as.noVideos')}</div>`;
     } else if (tab === 'audio' || tab === 'bgm' || tab === 'voice') {
@@ -80,7 +86,7 @@
       if (!S.fxLibLoaded) loadLib();
     } else if (tab === 'chars') {
       const cs = (S.chars || {}).characters || [];
-      body.innerHTML = cs.map(c => `<div class="arow char" data-char="${esc(c.id)}">${c.image ? `<img class="cimg" src="${rootUrl(c.image)}">` : '<span class="cimg"></span>'}
+      body.innerHTML = cs.map(c => `<div class="arow char" data-char="${esc(c.id)}">${c.image ? `<img class="cimg" loading="lazy" src="${imgThumbUrl(c.image, 96)}">` : '<span class="cimg"></span>'}
         <span class="txt"><b class="cname"${c.color ? ` style="--cc:${esc(c.color)}"` : ''}>${esc(c.name)}</b><br><small>${esc(c.id)}${$t('sep.list')}${esc((c.tts || {}).default_engine || 'gemini')}</small></span></div>`).join('')
         + `<div class="btns"><button id="charAdd">${$t('as.charAdd')}</button><button id="charPreset">${$t('as.charPreset')}</button></div>`;
     }
@@ -106,7 +112,7 @@
     if (cell) {
       const p = cell.dataset.path;
       const pl = window.MITTLER_PLAN && window.MITTLER_PLAN.selected();  // 動画化予定のクリップを選んでいたら、その開始・終了の絵にもできる
-      showPreview(`<img src="${rootUrl(p)}"><div class="tdim">${esc(p)}</div><div class="btns"><button id="apImg">${$t('as.placeImg')}</button><button id="apSpr">${$t('as.placeSprite')}</button>
+      showPreview(`<img src="${imgThumbUrl(p, 240)}"><div class="tdim">${esc(p)}</div><div class="btns"><button id="apImg">${$t('as.placeImg')}</button><button id="apSpr">${$t('as.placeSprite')}</button>
         ${pl ? `<button id="apPlanA">${$t('as.planStart')}</button><button id="apPlanB">${$t('as.planEnd')}</button>` : ''}</div>`);
       if (pl) { $('apPlanA').onclick = () => window.MITTLER_PLAN.setFrame(pl, 'start_frame', p); $('apPlanB').onclick = () => window.MITTLER_PLAN.setFrame(pl, 'end_frame', p); }
       $('apImg').onclick = () => place({ id: uid('img'), type: 'image', src: p, start: t, dur: 3, label: p.split('/').pop() }, trackFor('video'));
@@ -182,7 +188,7 @@
     // 小さい絵は、選んでいる画風のもの（チップにマウスを乗せると切りかわる）
     const sts = c => (c.styles && c.styles.length ? c.styles : [{ key: c.default_style || 'default', label: '', variants: c.variants, thumb: c.thumb, voice: c.voice, in_project: c.in_project }]);
     const thumbUrl = (c, k) => `/api/presets/thumb?id=${encodeURIComponent(c.id)}&style=${encodeURIComponent(k)}`;
-    showPreview(`<div class="tdim">${esc($t('as.presetsHead', { dir: d.dir }))}</div><div class="tdim">${esc($t('as.presetStyleHint'))}</div><div class="pgrid">${d.characters.map(c => `
+    showPreview(`<div class="libPack"><span class="hasTip" title="${esc($t('as.presetsHead', { dir: d.dir }) + '\n' + $t('as.presetStyleHint'))}">${esc($t('as.presetsTitle'))}</span></div><div class="pgrid">${d.characters.map(c => `
       <div class="pcell${c.in_project ? ' have' : ''}" data-preset="${esc(c.id)}" title="${esc(c.profile)}${c.notes.length ? '\n\n' + esc(c.notes.join('\n')) : ''}">
         ${c.thumb ? `<img loading="lazy" src="${thumbUrl(c, c.default_style || 'default')}">` : `<div class="pnoimg">${$t('as.noImage')}</div>`}<b class="cname"${c.color ? ` style="--cc:${esc(c.color)}"` : ''}>${esc(c.name)}</b>
         <span>${esc(c.id)}${c.voice ? '・' + MITTLER_ICON('mic') + esc(c.voice) : ''}${c.in_project ? esc($t('as.inProject')) : ''}</span>
@@ -221,7 +227,7 @@
     const imgs = ((S.assets || {}).images || []).map(x => x.path);
     const T = (k, vv) => $t('as.c.' + k, vv);
     showPreview(`<div class="cform">
-      ${c.image ? `<img class="cbig" src="${rootUrl(c.image)}">` : ''}
+      ${c.image ? `<img class="cbig" loading="lazy" src="${imgThumbUrl(c.image, 240)}">` : ''}
       <div class="form"><label>ID</label><span class="tdim">${esc(c.id)}</span>
         <label>${T('name')}</label><input data-c="name" value="${esc(c.name || '')}">
         <label>${T('color')}</label><input data-c="color" type="color" value="${esc(c.color || '#cccccc')}">
@@ -229,15 +235,15 @@
         <label>${T('engine')}</label><select data-t="default_engine"><option value="gemini" ${c.tts.default_engine !== 'voicevox' ? 'selected' : ''}>Gemini TTS</option><option value="voicevox" ${c.tts.default_engine === 'voicevox' ? 'selected' : ''}>VOICEVOX</option></select>
         <label title="${esc($t('tts.tempo.tip'))}">${$t('tts.tempo')}</label><input data-tempo type="number" min="0.5" max="2" step="0.05" value="${c.tts.tempo ?? ''}" placeholder="1" title="${esc($t('tts.tempo.tip'))}">
       </div>
-      <label class="mlab">${T('profile')}</label><textarea data-c="profile" rows="4">${esc(c.profile || '')}</textarea>
-      <label class="mlab">${esc(T('look', { id: c.id }))}</label><textarea data-c="look" rows="3">${esc(c.look || '')}</textarea>
-      <label class="mlab">${esc(T('variants', { id: c.id }))}</label>
+      <label class="mlab" title="${esc(T('profile.tip'))}">${T('profile')}</label><textarea data-c="profile" rows="4">${esc(c.profile || '')}</textarea>
+      <label class="mlab" title="${esc(T('look.tip', { id: c.id }))}">${T('look')}</label><textarea data-c="look" rows="3">${esc(c.look || '')}</textarea>
+      <label class="mlab" title="${esc(T('variants.tip', { id: c.id }))}">${T('variants')}</label>
       <div class="variants">${Object.entries(c.images || {}).filter(([k]) => k !== 'default').map(([k, p]) => variantRow(k, p, imgs)).join('')}</div>
       <div class="btns"><button id="charVarAdd">${T('variantAdd')}</button></div>
       <h2>Gemini TTS</h2><div class="form">
         <label>${$t('tts.model')}</label><input data-g="model" value="${esc(g.model || '')}" placeholder="gemini-3.8-flash-tts">
         <label>${$t('tts.voice')}</label><input data-g="voice" value="${esc(g.voice || '')}" placeholder="Kore">
-      </div><label class="mlab">${T('style')}</label><textarea data-g="style" rows="3">${esc(g.style || '')}</textarea>
+      </div><label class="mlab" title="${esc(T('style.tip'))}">${T('style')}</label><textarea data-g="style" rows="3">${esc(g.style || '')}</textarea>
       <h2>VOICEVOX</h2><div class="form">
         <label>${$t('tts.speaker')}</label><select data-v="speaker"><option value="">${$t('tts.unset')}</option>${spk.map(s => `<option value="${s.id}" ${String(v.speaker) === String(s.id) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
         ${[['speedScale', 'vv.speed'], ['pitchScale', 'vv.pitch'], ['intonationScale', 'vv.inton'], ['volumeScale', 'vv.volume']].map(([k, n]) => `<label>${$t(n)}</label><input data-v="${k}" type="number" step="0.01" value="${v[k] ?? ''}">`).join('')}
@@ -265,12 +271,22 @@
     else { try { localStorage.setItem('cc.assetsOpen', open ? '1' : '0'); } catch (e) { } }
     $('assets').hidden = !open;
     $('assetToggle').hidden = false; $('assetToggle').classList.toggle('on', !!open);
+    if (open && dirty) load();
     fitScreen();
   }
   $('assetToggle').addEventListener('click', () => setOpen($('assets').hidden));
-  window.MITTLER_ASSETS = { load, render, setOpen, onEdit: () => { if (tab === 'lines') render(); } };
+  window.MITTLER_ASSETS = { load, render, setOpen, onEdit: () => { if (!$('assets').hidden && tab === 'lines') render(); } };
   const prevChange = window.MITTLER_ON_CHANGE;
-  window.MITTLER_ON_CHANGE = kinds => { if (prevChange) prevChange(kinds); if (kinds.includes('asset') || kinds.includes('characters') || kinds.includes('timeline')) { const po = presetOpen && tab === 'chars'; load().then(() => { if (po) showCharPresets(); }); } };
+  window.MITTLER_ON_CHANGE = kinds => {
+    if (prevChange) prevChange(kinds);
+    if (kinds.includes('asset') || kinds.includes('characters')) {
+      if ($('assets').hidden) { dirty = true; return; }
+      const po = presetOpen && tab === 'chars';
+      load().then(() => { if (po) showCharPresets(); });
+    } else if (kinds.includes('timeline')) {
+      if (!$('assets').hidden && tab === 'lines') render();
+    }
+  };
   // 言葉を切り替えたら、タブと一覧を作り直す（開いていた見る・置くの欄は閉じる）
   MITTLER_I18N.onChange(() => { if ($('assetTabs').dataset.built) buildTabs(); render(); });
 })();

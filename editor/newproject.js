@@ -48,17 +48,15 @@
     const sizes = SIZES.some(s => s[0] === W && s[1] === H) ? SIZES : [[W, H, 'np.sameSize'], ...SIZES];
     const v = vals || { parent: info.parent || '', id: '', name: '', size: `${W}x${H}`, fps: String(+(S.tl.fps || d.fps)), dur: String(+d.duration) };
     dlg.innerHTML = `<div class="box" role="dialog" aria-modal="true" aria-labelledby="npTitle">
-      <div class="dh"><b id="npTitle">${$t('np.title')}</b><span class="sp"></span><button class="xx" data-n="close" title="${esc($t('np.closeEsc'))}" aria-label="${esc($t('ui.close'))}">${MITTLER_ICON('x')}</button></div>
+      <div class="dh"><b id="npTitle" title="${esc($t('np.makes'))}">${$t('np.title')}</b><span class="sp"></span><button class="xx" data-n="close" title="${esc($t('np.closeEsc'))}" aria-label="${esc($t('ui.close'))}">${MITTLER_ICON('x')}</button></div>
       <div class="db">
-        <div class="dl"><label for="npParent">${$t('np.parent')}</label><div><div class="drow"><input id="npParent" type="text" spellcheck="false" value="${esc(v.parent)}">${info.canPick ? `<button data-n="pick" title="${esc($t('np.pick.tip'))}">${$t('np.pick')}</button>` : ''}</div>
-          <div class="dnote">${$t('np.parent.note')}</div></div></div>
-        <div class="dl"><label for="npId">${$t('np.id')}</label><div><input id="npId" type="text" spellcheck="false" placeholder="my-anime-01" autocomplete="off" value="${esc(v.id)}">
-          <div class="dnote">${$t('np.id.note1')}<code id="npFile"></code>${$t('np.id.note2')}</div></div></div>
+        <div class="dl"><label for="npParent" title="${esc($t('np.parent.note'))}">${$t('np.parent')}</label><div><div class="drow"><input id="npParent" type="text" spellcheck="false" value="${esc(v.parent)}">${info.canPick ? `<button data-n="pick" title="${esc($t('np.pick.tip'))}">${$t('np.pick')}</button>` : ''}</div></div></div>
+        <div class="dl"><label for="npId" title="${esc($t('np.id.tip'))}">${$t('np.id')}</label><div><input id="npId" type="text" spellcheck="false" placeholder="my-anime-01" autocomplete="off" value="${esc(v.id)}">
+          <div class="dnote"><code id="npFile"></code></div></div></div>
         <div class="dl"><label for="npName">${$t('np.name')}</label><div><input id="npName" type="text" placeholder="${esc($t('np.name.ph'))}" autocomplete="off" value="${esc(v.name)}"></div></div>
         <div class="dl"><label for="npSize">${$t('np.size')}</label><div><select id="npSize">${sizes.map(([w, h, k]) => `<option value="${w}x${h}"${`${w}x${h}` === v.size ? ' selected' : ''}>${esc($t('size.item', { name: $t(k), w, h }))}</option>`).join('')}</select></div></div>
         <div class="dl"><label for="npFps">${$t('np.fpsDur')}</label><div class="drow"><input id="npFps" type="number" min="1" step="1" value="${esc(v.fps)}" title="${esc($t('np.fps.tip'))}"><span class="tdim">fps</span>
           <input id="npDur" type="number" min="1" step="1" value="${esc(v.dur)}" title="${esc($t('np.dur.tip'))}"><span class="tdim">${$t('np.sec')}</span></div></div>
-        <div class="dnote">${$t('np.makes')}</div>
         <div class="derr" id="npErr" role="alert"></div>
       </div>
       <div class="df"><button data-n="close">${$t('np.cancel')}</button><button class="primary" data-n="create">${$t('np.create')}</button></div></div>`;

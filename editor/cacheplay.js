@@ -7,8 +7,8 @@
 //   入に戻すまで自分では始めない。この PC のこの画面で覚える）・もう一度押すと入。描いているあいだは進み具合（一時停止中はそう出る）。
 //   ためていないコマは、今までの「描けたコマから」と同じく描画サーバーに頼む。
 (function () {
-  const IDLE_MS = 2500, AHEAD_S = 2, NEED = 0.8, PRELOAD = 45, POLL_MS = 3000;
-  const C = { map: null, stamp: '', bake: null, lastInput: Date.now(), lastAsk: 0, imgs: new Map(), refreshing: false, timer: null };
+  const IDLE_MS = 2500, AHEAD_S = 2, NEED = 0.8, PRELOAD = 45, POLL_MS = 3000, MAX_CONC = 4;
+  const C = { map: null, stamp: '', bake: null, lastInput: Date.now(), lastAsk: 0, imgs: new Map(), q: [], inflight: 0, gen: 0, refreshing: false, timer: null };
   // 既定は切。ボタンで入にしたら覚える（'0'）
   C.off = (() => { try { return localStorage.getItem('cc.bakeOff') !== '0'; } catch (e) { return true; } })();
   const stampNow = () => `${S.edits}:${S.ver}`;
@@ -78,20 +78,64 @@
     let n = 0; for (let i = a; i < b; i++) if (keys[i]) n++;
     return n / (b - a) >= NEED;
   }
+  function pumpImgs() {
+    const g = C.gen;
+    while (C.inflight < MAX_CONC && C.q.length) {
+      const item = C.q.shift();
+      if (!C.imgs.has(item.j) || C.imgs.get(item.j) !== item.im) continue;
+      C.inflight++;
+      const done = () => {
+        if (C.gen === g) { C.inflight = Math.max(0, C.inflight - 1); pumpImgs(); }
+        if (item.resolve) item.resolve();
+      };
+      item.im.onload = done;
+      item.im.onerror = done;
+      item.im.src = item.src;
+    }
+  }
+  function enqueueImg(j, key, wantPromise) {
+    let im = C.imgs.get(j);
+    if (im) return wantPromise ? (im.complete ? Promise.resolve() : im.decode().catch(() => { })) : null;
+    im = new Image();
+    C.imgs.set(j, im);
+    const src = url(key);
+    let p = null;
+    if (wantPromise) {
+      p = new Promise(resolve => {
+        C.q.push({ j, im, src, resolve: () => { im.decode().catch(() => { }).finally(resolve); } });
+      });
+    } else {
+      C.q.push({ j, im, src, resolve: null });
+    }
+    pumpImgs();
+    return p;
+  }
   // 再生中の 1 コマ：ためてあれば（読めていれば）出して true、ためていなければ false（呼ぶ側が描画サーバーに頼む）
   function show(t) {
     if (!C.map) return false;
     const { fps, n0, keys } = C.map, i = Math.round(t * fps) - n0, k = keys[i];
-    for (let j = i; j < Math.min(keys.length, i + PRELOAD); j++) {  // 先読み
-      if (keys[j] && !C.imgs.has(j)) { const im = new Image(); im.src = url(keys[j]); C.imgs.set(j, im); }
+    const lo = i - 5, hi = Math.min(keys.length, i + PRELOAD);
+    for (const [j, im] of C.imgs) {
+      if (j < lo || j > hi + 10) {
+        if (!im.complete) { im.onload = im.onerror = null; im.src = ''; }
+        C.imgs.delete(j);
+      }
     }
-    for (const j of C.imgs.keys()) if (j < i - 5) C.imgs.delete(j);
+    for (let j = Math.max(0, i); j < hi; j++) {  // 先読み（同時接続 MAX_CONC=4 で制御）
+      if (keys[j] && !C.imgs.has(j)) enqueueImg(j, keys[j], false);
+    }
     if (!k) return false;
     const im = C.imgs.get(i);
     if (im && im.complete && im.naturalWidth) { const img = $('frameImg'); if (img.getAttribute('src') !== im.src) img.src = im.src; img.hidden = false; }
     return true;
   }
-  function stopPlay() { C.imgs.clear(); }
+  function stopPlay() {
+    C.gen++; C.q = []; C.inflight = 0;
+    for (const im of C.imgs.values()) {
+      if (!im.complete) { im.onload = im.onerror = null; im.src = ''; }
+    }
+    C.imgs.clear();
+  }
   // ▶ の前に、再生位置から先 PRIME_S 秒のためた絵を読み込んで（JPEG を絵にする decode まで）待つ（最大 PRIME_MS）。
   // 待たずに時計と音を動かすと、先読みが追いつくまで最初のコマが前の絵のまま止まって見えた（2026-11-29）
   const PRIME_S = 0.5, PRIME_MS = 1500;
@@ -101,9 +145,8 @@
     const ps = [];
     for (let j = Math.max(0, i); j < Math.min(keys.length, i + PRELOAD); j++) {
       if (!keys[j]) continue;
-      let im = C.imgs.get(j);
-      if (!im) { im = new Image(); im.src = url(keys[j]); C.imgs.set(j, im); }
-      if (j < b) ps.push(im.decode().catch(() => { }));
+      const p = enqueueImg(j, keys[j], j < b);
+      if (p) ps.push(p);
     }
     return Promise.race([Promise.all(ps), new Promise(ok => setTimeout(ok, PRIME_MS))]);
   }
@@ -132,9 +175,15 @@
   $('bakeBtn').addEventListener('click', () => setOff(!C.off));
   setInterval(() => { if (C.bake && C.bake.state === 'running') showBtn(); }, 1000);
 
+  // 指定時刻 t のためた絵の鍵（最新地図にあれば返す。停止時の高速プレビュー表示用）
+  function keyAt(t) {
+    if (!fresh()) return null;
+    const { fps, n0, keys } = C.map, i = Math.round(t * fps) - n0;
+    return (i >= 0 && i < keys.length && keys[i]) ? keys[i] : null;
+  }
   const prev = window.MITTLER_ON_CHANGE;
   window.MITTLER_ON_CHANGE = kinds => { if (prev) prev(kinds); C.lastInput = Date.now(); clearTimeout(C.timer); C.timer = setTimeout(refresh, 1500); };
-  window.MITTLER_CACHE = { refresh, drawBar, canPlay, show, stopPlay, prime, setOff, state: () => ({ map: C.map, fresh: fresh(), bake: C.bake, off: C.off }) };
+  window.MITTLER_CACHE = { refresh, drawBar, canPlay, show, stopPlay, prime, setOff, keyAt, state: () => ({ map: C.map, fresh: fresh(), bake: C.bake, off: C.off }) };
   if (window.MITTLER_I18N) MITTLER_I18N.onChange(() => { showBtn(); drawBar(); });  // 言葉を切り替えたら入れ直す
   showBtn();
   setTimeout(refresh, 1500);

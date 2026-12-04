@@ -195,59 +195,47 @@ def main_enhance(argv):
 
 
 def render(a, vsrc, ow, oh, no_up, dst, cancel, log, t_start):
-    """④ vsrc（①② のキャッシュか入力）を RGB のコマにして、出力の大きさ ow×oh に（anime・real は a.down で縮める）エンコードする（音なし）。→ コマの数"""
+    """④ vsrc（①② のキャッシュか入力）を単一 ffmpeg パイプラインで出力の大きさ ow×oh へ縮めてエンコード（音なし）。→ コマの数"""
     info, why = probe_input(vsrc)
     if info is None:
         M.stop('tool_failed', f'高画質にできません：{vsrc} が読めない\n  {why}')
     fps = a.master_fps
     sw, sh = info['w'], info['h']
-    vin = []
+    vfs = []
     if info['fps'] > fps + 0.01:  # 60fps より速い入力（補間しない）：エンジンが素材を読むときと同じ fps のフィルタで間引く
-        vin.append(f'fps={fps}')
-    pre = []
+        vfs.append(f'fps={fps}')
+    vfs.append('format=rgb24')  # 従来の rgb24 パイプ経路と同じ RGB 空間での縮小を保持
     if no_up and (sw, sh) != (ow, oh):  # なし：奇数の幅・高さは 1 画素切って偶数に
-        vin.append(f'crop={ow}:{oh}:0:0')
-        sw, sh = ow, oh
+        vfs.append(f'crop={ow}:{oh}:0:0')
     elif (sw, sh) != (ow, oh):  # マスターの区間と同じ縮め方（__main__.segment：scale=<幅>:<高さ>:flags=area）
-        pre.append(f'scale={ow}:{oh}:flags={a.down}')
+        vfs.append(f'scale={ow}:{oh}:flags={a.down}')
     total = max(1, int(round(info['frames'] * (fps / info['fps'] if info['fps'] > fps + 0.01 else 1))))
-    fb = sw * sh * 3
+    vc = with_vf(vcodec('libx264', {}), vfs)
+    cmd = ['ffmpeg', '-y', '-loglevel', 'error', '-i', str(vsrc), '-map', '0:v:0'] + vc + ['-r', str(fps), '-progress', 'pipe:1', '-nostats', str(dst)]
     with open(log, 'a', encoding='utf-8', errors='replace') as lf:
-        dec = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', str(vsrc), '-map', '0:v:0'] + (['-vf', ','.join(vin)] if vin else []) +
-                               ['-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdout=subprocess.PIPE, stderr=lf)
-        enc = subprocess.Popen(rgb_encode_cmd(sw, sh, str(fps), with_vf(vcodec('libx264', {}), pre), dst), stdin=subprocess.PIPE, stderr=lf)
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=lf, text=True, encoding='utf-8', errors='replace')
         n, last = 0, 0.0
         try:
-            while True:
-                buf = dec.stdout.read(fb)
-                if len(buf) < fb:
-                    break
-                try:
-                    enc.stdin.write(buf)
-                except OSError:  # エンコードの ffmpeg が先に終わった（失敗。下でログの終わりを出して止める）
-                    break
-                n += 1
+            for line in p.stdout:
+                line = line.strip()
+                if line.startswith('frame='):
+                    try:
+                        n = int(line.split('=', 1)[1].strip())
+                    except ValueError:
+                        pass
                 if cancel.exists():
                     raise M.Cancelled()
                 if time.time() - last >= 2:
                     last = time.time()
                     print(f'PROGRESS {n} {max(n, total)} {last - t_start:.0f}', flush=True)
-            try:
-                enc.stdin.close()
-            except OSError:
-                pass
-            enc.wait()
-            if dec.poll() is None:  # エンコードが先に終わったとき、読むほうも止める
-                M.kill_tree(dec)
-            dec.wait()
+            p.wait()
         except BaseException:
-            for p in (dec, enc):
-                if p.poll() is None:
-                    M.kill_tree(p)
+            if p.poll() is None:
+                M.kill_tree(p)
             raise
-    if dec.returncode or enc.returncode or n == 0:
+    if p.returncode or n == 0:
         tail = Path(log).read_text(encoding='utf-8', errors='replace')[-1200:]
-        M.stop('tool_failed', f'高画質にできません：縮めてエンコードが失敗（読む {dec.returncode}・書く {enc.returncode}・{n} コマ）\n{tail}')
+        M.stop('tool_failed', f'高画質にできません：縮めてエンコードが失敗（終了コード {p.returncode}・{n} コマ）\n{tail}')
     print(f'PROGRESS {n} {n} {time.time() - t_start:.0f}', flush=True)
     return n
 

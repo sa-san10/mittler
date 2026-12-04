@@ -25,6 +25,7 @@ import os
 import re
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -67,12 +68,35 @@ def folder(eng):
     return cache_root(eng.dir) / 'cache' / 'frames'  # ふつうは作品の work/。PC の設定 mittler.cache.dir があればその下（names.py）
 
 
-def _stat(p):
+def _stat(p, memo=None):
+    if memo is not None:
+        ps = str(p)
+        if ps in memo:
+            return memo[ps]
+        try:
+            st = os.stat(ps)
+            v = [st.st_mtime_ns, st.st_size]
+        except OSError:
+            v = None
+        memo[ps] = v
+        return v
     try:
         st = os.stat(p)
         return [st.st_mtime_ns, st.st_size]
     except OSError:
         return None
+
+
+@contextmanager
+def batch(eng):
+    """バッチ処理（書き出し区間・bake・cachemap）中に os.stat 結果と lib 署名をメモ化して FS オーバーヘッドを大幅削減"""
+    prev = getattr(eng, '_fcache_memo', None)
+    memo = {} if prev is None else prev
+    eng._fcache_memo = memo
+    try:
+        yield
+    finally:
+        eng._fcache_memo = prev
 
 
 class _Index:
@@ -100,18 +124,32 @@ class _Index:
                 self.clips.append((s, s + d, tr.get('kind'), eff, c.get('cut'), _h({'track': tr.get('id'), 'clip': c}), sorted(self._files(c))))
         self.all_sig = _h(sorted(x[5] for x in self.clips))
         self.all_files = sorted({f for x in self.clips for f in x[6]})
+        self.all_sig_nosub = _h(sorted(x[5] for x in self.clips if x[2] != 'subtitle'))
+        self.all_files_nosub = sorted({f for x in self.clips if x[2] != 'subtitle' for f in x[6]})
         self._fx = {}
         fx = eng.dir / 'effects'
         self.mods = {}  # 作品のエフェクトの下のフォルダの .py（_lib など）：名前 → パス
         self.lib = []
         if fx.is_dir():
-            for p in sorted(fx.rglob('*')):
-                if '__pycache__' in p.parts or not p.is_file():
-                    continue
-                if p.parent != fx:
-                    self.lib.append(str(p))
-                    if p.suffix == '.py':
-                        self.mods.setdefault(p.stem, p)
+            def _walk_fx(d):
+                try:
+                    with os.scandir(d) as it:
+                        ents = list(it)
+                except OSError:
+                    return
+                for e in ents:
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            if e.name != '__pycache__':
+                                _walk_fx(e.path)
+                        elif e.is_file(follow_symlinks=False) and Path(d) != fx:
+                            self.lib.append(e.path)
+                            if e.name.endswith('.py'):
+                                self.mods.setdefault(Path(e.name).stem, Path(e.path))
+                    except OSError:
+                        pass
+            _walk_fx(fx)
+            self.lib.sort()
 
     def _files(self, v):
         """値の中の、作品の root の下に実在するファイル・フォルダを指す文字列（serve.media_files の walk と同じ考え。フォルダはマスクの置き場など）"""
@@ -140,11 +178,11 @@ class _Index:
         walk(v)
         return out
 
-    def fx(self, name):
+    def fx(self, name, memo=None):
         """エフェクトのコードの印と、読むもの：(印, 'all'＝映像に効くもの全部 | None, clips_of で読む名前の集まり | '*', source_time を持つか)"""
         p = self.eng.dir / 'effects' / f'{name}.py'
         got = self._fx.get(name)
-        if got and all(_stat(q) == s for q, s in got[0]):  # 読み込む部品も含めて変わっていない
+        if got and all(_stat(q, memo) == s for q, s in got[0]):  # 読み込む部品も含めて変わっていない
             return got[1]
         seen, todo, sigs, src = set(), [p], [], []
         while todo:
@@ -152,7 +190,7 @@ class _Index:
             if str(q) in seen:
                 continue
             seen.add(str(q))
-            sigs.append([str(q), _stat(q)])
+            sigs.append([str(q), _stat(q, memo)])
             try:
                 s = q.read_text(encoding='utf-8', errors='replace')
             except OSError:
@@ -176,8 +214,10 @@ class _Index:
 
     def key(self, t):
         eng = self.eng
+        memo = getattr(eng, '_fcache_memo', None)
+        no_ass = bool(getattr(eng, 'ass_mode', False) and not getattr(eng, 'ass_burn', True))
         w0, w1 = t - PAD, t + PAD
-        sel = [x for x in self.clips if x[0] < w1 and x[1] > w0 and x[2] not in SOUND]
+        sel = [x for x in self.clips if x[0] < w1 and x[1] > w0 and x[2] not in SOUND and (not no_ass or x[2] != 'subtitle')]
         if eng.cuts:  # そのカットと前後のカットの映像（切り替え・コマ止めがカットの頭まで戻る）
             labels = [str(c['label']) for c in eng.cuts]
             i = labels.index(str(eng.cut_at(t)['label'])) if str(eng.cut_at(t)['label']) in labels else 0
@@ -186,15 +226,15 @@ class _Index:
         wide, more, codes = False, set(), []
         effects = {x[3] for x in sel if x[3]}
         for name in sorted(effects):
-            code, w, names, st = self.fx(name)
+            code, w, names, st = self.fx(name, memo)
             codes.append([name, code])
             if name == 'html':  # HTML のレイヤーの下地（時刻と乱数を決める。pyengine/mittler/html_runtime.js）
                 from .htmllayer import RUNTIME
-                codes.append(['html_runtime', _stat(RUNTIME)])
+                codes.append(['html_runtime', _stat(RUNTIME, memo)])
             if w or names == '*':
                 wide = wide or bool(w)
                 if names == '*':
-                    more.update(x[3] for x in self.clips if x[3])
+                    more.update(x[3] for x in self.clips if x[3] and (not no_ass or x[2] != 'subtitle'))
             else:
                 more.update(names)
             if st:  # コマ止め（source_time）：映像の時刻が前に戻る
@@ -202,17 +242,26 @@ class _Index:
         for name in sorted(more - effects):  # clips_of で読むほかのエフェクトのクリップ（とそのコード）
             sel += [x for x in self.clips if x[3] == name]
             if (eng.dir / 'effects' / f'{name}.py').is_file():
-                codes.append([name, self.fx(name)[0]])
+                codes.append([name, self.fx(name, memo)[0]])
         if wide:
-            hashes, files = [self.all_sig], self.all_files
+            hashes = [self.all_sig_nosub] if no_ass else [self.all_sig]
+            files = self.all_files_nosub if no_ass else self.all_files
         else:
             hashes = sorted({x[5] for x in sel})
             files = sorted({f for x in sel for f in x[6]})
         bl = self._blender(t)
         if bl is False:
             return None
-        return _h({'n': int(round(t * eng.fps)), 'g': self.gsig, 'c': hashes, 'fx': codes, 'lib': [[p, _stat(p)] for p in self.lib],
-                   'f': [[p, _stat(p)] for p in list(self.gfiles) + list(files)], 'bl': bl})
+        lib_sig = memo.get('__lib_sig__') if memo is not None else None
+        if lib_sig is None:
+            lib_sig = [[p, _stat(p, memo)] for p in self.lib]
+            if memo is not None:
+                memo['__lib_sig__'] = lib_sig
+        obj = {'n': int(round(t * eng.fps)), 'g': self.gsig, 'c': hashes, 'fx': codes, 'lib': lib_sig,
+               'f': [[p, _stat(p, memo)] for p in list(self.gfiles) + list(files)], 'bl': bl}
+        if no_ass:
+            obj['no_ass'] = 1  # ASS 後焼き用の字幕抜きキャッシュ（プレビューの字幕入りキャッシュと別鍵で管理）
+        return _h(obj)
 
     def _blender(self, t):
         """そのコマにかかる Blender の 3D のクリップの、ためた絵のファイルの更新時刻（描き直したら変わる）。描き方が決められなければ False（ためない）"""
@@ -280,9 +329,9 @@ def has(eng, t, draft_ok=False):
     return k, bool(k) and path_of(eng, k).is_file()
 
 
-def get(eng, t, draft_ok=False):
+def get(eng, t, draft_ok=False, k=None):
     """ためた絵（uint8 H×W×3）と鍵。無ければ (None, 鍵)"""
-    k = key(eng, t, draft_ok)
+    k = k if k is not None else key(eng, t, draft_ok)
     if k is None:
         return None, None
     p = path_of(eng, k)
@@ -335,37 +384,123 @@ def _write(tmp, img, kind):
         Image.fromarray(a).save(tmp, 'JPEG', quality=PREVIEW_Q)
 
 
-def put(eng, t, img, k=None):
+class AsyncWriter:
+    """書き出し・bake の PNG + .p.jpg 保存をバックグラウンドスレッドへ逃がし、描画ループを止めない。close() で全コマの書き込み完了を保証"""
+
+    def __init__(self, max_pending=4):
+        import queue
+        self._q = queue.Queue(maxsize=max(1, int(max_pending)))
+        self._t = threading.Thread(target=self._run, daemon=True)
+        self._t.start()
+
+    def _run(self):
+        while True:
+            item = self._q.get()
+            if item is None:
+                return
+            eng, t, img, k = item
+            try:
+                put(eng, t, img, k=k, _trusted=True)
+            except Exception:
+                pass
+
+    def submit(self, eng, t, img, k=None):
+        if getattr(eng, 'used_draft', False):
+            return False
+        k = k or key(eng, t)
+        if k is None:
+            return False
+        self._q.put((eng, t, img, k))
+        return True
+
+    def close(self):
+        if self._t is not None:
+            self._q.put(None)
+            self._t.join()
+            self._t = None
+
+
+def put(eng, t, img, k=None, _trusted=False):
     """描いたコマ（uint8 H×W×3）をためる（劣化なしの PNG と、プレビュー用の小さな JPEG）。鍵は描いたあとに作る（Blender の絵ができてから）"""
-    if getattr(eng, 'used_draft', False):
+    if not _trusted and getattr(eng, 'used_draft', False):
         return False
     k = k or key(eng, t)
     if k is None:
         return False
     p, pv = path_of(eng, k), preview_of(eng, k)
-    if p.is_file() and pv.is_file():
+    no_ass = bool(getattr(eng, 'ass_mode', False) and not getattr(eng, 'ass_burn', True))
+    targets = ((p, 'png'),) if no_ass else ((pv, 'jpg'), (p, 'png'))  # 字幕抜きキャッシュはプレビュー表示しないため PNG のみ保存
+    if all(dst.is_file() for dst, _ in targets):
         return True
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        for dst, kind in ((pv, 'jpg'), (p, 'png')):  # PNG（あるかどうかの印）を後に置く
+        for dst, kind in targets:  # PNG（あるかどうかの印）を後に置く
             if dst.is_file():
                 continue
             tmp = dst.with_name(f'{dst.name}.{os.getpid()}.{threading.get_ident()}.part')
-            _write(tmp, img, kind)
-            os.replace(tmp, dst)
+            try:
+                _write(tmp, img, kind)
+                os.replace(tmp, dst)
+            except OSError:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                return False
     except OSError:
         return False
     with _lock:
         _puts[0] += 1
         n = _puts[0]
-    if n % 300 == 1:
-        trim(eng)
+    if n % 300 == 0:
+        _maybe_trim(eng)
     return True
+
+
+_TRIM_COOLDOWN = 60.0  # 複数プロセスが同時に trim() を連打しないための最短間隔（秒）
+
+
+def _maybe_trim(eng):
+    """プロセスをまたいで短時間に trim() が重複実行されないようにしつつ上限を守る"""
+    mark = folder(eng) / '.trim_ts'
+    now = time.time()
+    try:
+        if mark.is_file() and now - mark.stat().st_mtime < _TRIM_COOLDOWN:
+            return 0
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_bytes(b'')
+    except OSError:
+        pass
+    return trim(eng)
+
+
+def _scan(eng):
+    """ためた絵のファイル（(Path, name, mtime_ns, size)）を os.scandir で高速に列挙"""
+    base = folder(eng)
+    try:
+        subs = list(os.scandir(base))
+    except OSError:
+        return
+    for sub in subs:
+        if not sub.is_dir(follow_symlinks=False):
+            continue
+        try:
+            with os.scandir(sub.path) as it:
+                for e in it:
+                    if not e.is_file(follow_symlinks=False):
+                        continue
+                    try:
+                        st = e.stat(follow_symlinks=False)
+                        yield Path(e.path), e.name, st.st_mtime_ns, st.st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
 
 
 def _files(eng):
     """ためた絵のファイル（PNG・小さな JPEG・前の版の JPEG・書きかけ）"""
-    return [p for p in folder(eng).glob('*/*') if p.is_file()]
+    return [p for p, _, _, _ in _scan(eng)]
 
 
 def trim(eng):
@@ -382,13 +517,20 @@ def trim(eng):
     except OSError:
         pass
     groups = {}
-    for p in _files(eng):
-        st = _stat(p)
-        if st:
-            g = groups.setdefault(p.name.split('.')[0], [0, 0, []])
-            g[0] = max(g[0], st[0])
-            g[1] += st[1]
-            g[2].append(p)
+    stale_before = time.time_ns() - 600_000_000_000  # 10 分以上放置された .part は掃除
+    for p, name, mt, sz in _scan(eng):
+        if name.endswith('.part'):
+            if mt < stale_before:
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+            continue
+        g = groups.setdefault(name.split('.')[0], [0, 0, []])
+        if mt > g[0]:
+            g[0] = mt
+        g[1] += sz
+        g[2].append(p)
     total = sum(g[1] for g in groups.values())
     if total <= cap:
         return 0

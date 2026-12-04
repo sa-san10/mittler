@@ -22,7 +22,7 @@ params: sources (one per line: an image or video path relative to root, or @fram
 Videos are read frame-accurately with ffmpeg (seconds from the clip start + offset, looping).
 Needs the GPU (OpenGL 3.3, moderngl); stops with a reason without it. Same PC and settings give the same picture."""
 META = {
-    'label': '3D の板', 'label_en': '3D Cards', 'window': {'clip': True}, 'scale_aware': True, 'draft': True, 'gl3d': True,
+    'label': '3D カード', 'label_en': '3D Cards', 'window': {'clip': True}, 'scale_aware': True, 'draft': True, 'gl3d': True,
     'params': {
         'sources': {'type': 'lines'}, 'layout': {'type': 'choice', 'choices': ['ring', 'wall', 'fan', 'single']},
         'height': {'type': 'number', 'min': 0.05, 'max': 1.5, 'step': 0.01}, 'spin': {'type': 'number', 'min': -90, 'max': 90, 'step': 0.5},

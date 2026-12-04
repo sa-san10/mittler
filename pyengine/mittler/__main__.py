@@ -25,11 +25,13 @@
 （作者のダンス動画（Attention）は slow・crf 16・high・bt709・320k、作者の紙芝居の作品は medium・crf 18・threads 24・asm・192k・loudnorm。それぞれの元の書き出しと同じ）
 """
 import argparse
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -39,7 +41,7 @@ from .engine import Engine  # noqa: E402（mix だけなら numpy は要らな�
 from .procs import kill_tree  # noqa: E402
 
 
-def vcodec(encoder, ex=None):
+def vcodec(encoder, ex=None, x264_threads=None):
     """映像のエンコードの指定。ex＝settings.export.video（preset・crf・profile・colors）"""
     ex = ex or {}
     if encoder == 'h264_nvenc':
@@ -47,8 +49,9 @@ def vcodec(encoder, ex=None):
     out = ['-c:v', 'libx264', '-preset', str(ex.get('preset', 'medium')), '-crf', str(ex.get('crf', 18))]
     if ex.get('profile'):
         out += ['-profile:v', str(ex['profile'])]
-    if ex.get('threads'):  # x264 のスレッド数（同じ数なら同じ MP4。作者の紙芝居の作品の元は 16 論理コアの PC の自動＝24）
-        out += ['-threads', str(int(ex['threads']))]
+    th = ex.get('threads') or x264_threads
+    if th:  # x264 のスレッド数（タイムライン指定を優先。未指定の並列書き出しは max(2, cpu // jobs) で CPU 過飽和・メモリ増を抑制）
+        out += ['-threads', str(int(th))]
     if ex.get('x264_params'):  # x264 の細かい設定。asm＝使う CPU の機能（AVX512 のある PC と無い PC では、同じ絵でも MP4 が変わる）
         out += ['-x264-params', str(ex['x264_params'])]
     if ex.get('colors') == 'bt709':  # RGB → YUV を BT.709 の式で（Attention の assemble.py と同じ）。色の印も付ける
@@ -101,14 +104,14 @@ def rgb_encode_cmd(W, H, rate, vc, out):
     return ['ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', rate, '-i', '-'] + vc + [str(out)]
 
 
-def segment(eng, out, t0, t1, encoder, scale=1.0, draft=False, step=1, out_h=None, down=None, no_cache=False):
+def segment(eng, out, t0, t1, encoder, scale=1.0, draft=False, step=1, out_h=None, down=None, no_cache=False, writer=None, x264_threads=None):
     """区間を音なしで書き出す。out_h（マスター書き出し：s 倍のキャンバスで描いた絵を、エンコードの前にこの高さへ down（既定 area）で縮める。
     0・None なら縮めない）"""
     n0, n1 = int(round(t0 * eng.fps)), int(round(t1 * eng.fps))
     step = max(1, int(step or 1))
     out = Path(out).resolve()
     exv = (eng.tl.get('settings', {}).get('export') or {}).get('video')
-    vc = vcodec(encoder, draft_video(exv) if draft else exv)
+    vc = vcodec(encoder, draft_video(exv) if draft else exv, x264_threads=x264_threads)
     cwd = None
     pre = []  # エンコードの前にかける -vf（字幕を焼く → 縮める → 色の変換 の順）
     if eng.ass_mode and eng.ass_clips:  # 字幕（ASS）はエンコードの ffmpeg でまとめて焼く（元の build_video と同じ。root を作業フォルダに）
@@ -130,32 +133,44 @@ def segment(eng, out, t0, t1, encoder, scale=1.0, draft=False, step=1, out_h=Non
     prog = Path(str(out) + '.progress')  # 進み具合（描いたコマ数）。書き出しの親が読む
     # ためた絵（fcache）：差分書き出し。同じ鍵の劣化なしの絵があれば描かずに使い
     # （描いた絵とビット単位で同じ。ドラフトの書き出しも、ためた本番の絵を使う）、描いたコマは本番の品質ならためる。
-    # 使わない：字幕（ASS）をあとで焼く区間（ためた絵は字幕を焼いたもの）・マスター（縮める前の絵が違う）・no_cache（「ためた絵を使わずに全部描く」）
+    # ASS 後焼き区間は字幕抜きの別鍵（no_ass）でキャッシュし、字幕のみ修正した再書き出しでも映像・エフェクト描画を省略する。
+    # 使わない：マスター（縮める前の絵が違う）・no_cache（「ためた絵を使わずに全部描く」）
     from . import fcache
-    use = not no_cache and fcache.enabled(eng, draft_ok=True) and not out_h and eng.ass_burn
+    eng.watch_effects = False
+    use = not no_cache and fcache.enabled(eng, draft_ok=True) and not out_h
     keep = use and fcache.enabled(eng) and step == 1
+    own_writer = keep and writer is None
+    if own_writer:
+        writer = fcache.AsyncWriter(max_pending=4)
+    bl = [(float(c['start']), float(c['start']) + float(c['dur'])) for c in eng.effect_clips if c.get('effect') == 'blender3d'] if keep else []
     hits = 0
     k = 0
     broken = False
-    for n in range(n0, n1, step):
-        # コマの時刻は、通しのコマ番号から n / fps（プレビュー・静止画・並列 1 と同じ小数）。前は「区間の頭の秒 ＋ (n − n0) / fps」で、
-        # 最後の桁が n / fps と違うことがあり、クリップの頭がちょうどコマの時刻だと、並列の数（区間の切り方）で境目のコマの絵が変わった（2026-11-12）
-        frame = fcache.get(eng, n / eng.fps, draft_ok=True)[0] if use else None
-        if frame is None:
-            frame = eng.render(n / eng.fps)
-            if keep:
-                fcache.put(eng, n / eng.fps, frame)
-        else:
-            hits += 1
-        img = frame.tobytes()
-        try:
-            p.stdin.write(img)
-        except OSError:  # エンコードの ffmpeg が先に止まった（前は「OSError: [Errno 22] Invalid argument」とだけ出て、理由が分からなかった）
-            broken = True
-            break
-        k += 1
-        if k % 12 == 0:
-            prog.write_text(str(k), encoding='utf-8')
+    try:
+        with fcache.batch(eng):
+            for n in range(n0, n1, step):
+                # コマの時刻は、通しのコマ番号から n / fps（プレビュー・静止画・並列 1 と同じ小数）。前は「区間の頭の秒 ＋ (n − n0) / fps」で、
+                # 最後の桁が n / fps と違うことがあり、クリップの頭がちょうどコマの時刻だと、並列の数（区間の切り方）で境目のコマの絵が変わった（2026-11-12）
+                t = n / eng.fps
+                frame, fk = fcache.get(eng, t, draft_ok=True) if use else (None, None)
+                if frame is None:
+                    frame = eng.render(t)
+                    if keep:
+                        writer.submit(eng, t, frame, k=None if any(s <= t < e for s, e in bl) else fk)
+                else:
+                    hits += 1
+                img = frame.tobytes()
+                try:
+                    p.stdin.write(img)
+                except OSError:  # エンコードの ffmpeg が先に止まった（前は「OSError: [Errno 22] Invalid argument」とだけ出て、理由が分からなかった）
+                    broken = True
+                    break
+                k += 1
+                if k % 12 == 0:
+                    prog.write_text(str(k), encoding='utf-8')
+    finally:
+        if own_writer:
+            writer.close()
     try:
         p.stdin.close()
     except OSError:
@@ -266,55 +281,151 @@ def _video(a, eng):
     procs, logs = [], []
     a.tmp_logs = logs
     t_start = time.time()
-
-    def launch(i):
-        cmd = [sys.executable, '-X', 'utf8', '-m', 'mittler', 'segment', tl, str(segs[i]), '--from', repr(edges[i] / eng.fps),
-               '--to', repr(edges[i + 1] / eng.fps), '--encoder', a.encoder, '--scale', repr(a.scale), '--step', str(step)] + (['--draft'] if a.draft else []) +               (['--no-cache'] if getattr(a, 'no_cache', False) else []) + \
-              (['--hwaccel', a.hwaccel] if a.hwaccel else []) + list(getattr(a, 'seg_extra', None) or [])  # マスター書き出し（master.py）の描き方
-        lf = open(tmp / f'seg{i:02d}.log', 'w', encoding='utf-8')
-        logs.append(lf)
-        procs.append(subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, cwd=str(here)))
-
-    def fill():  # 動いている区間が a.jobs 本より少なければ、次の区間を始める（失敗した区間があれば、もう始めない）
-        while len(procs) < nseg and sum(p.poll() is None for p in procs) < a.jobs and not any(p.returncode for p in procs):
-            launch(len(procs))
-
     total = count
-    while True:
-        fill()
-        if not any(p.poll() is None for p in procs):
-            break
-        if cancel.exists():
-            for p in procs:  # 区間のプロセスと、その子の ffmpeg もまとめて止める（ffmpeg が残ると一時ファイルを消せない）
-                kill_tree(p)
-            for p in procs:
-                p.wait()
-            for lf in logs:
-                lf.close()
-            cancel.unlink(missing_ok=True)
-            for _ in range(10):
-                shutil.rmtree(tmp, ignore_errors=True)
-                if not tmp.exists():
-                    break
-                time.sleep(0.5)
-            print('CANCELLED', flush=True)
-            raise SystemExit(3)
-        done = 0
-        for sg in segs:
+    base_cmd = [sys.executable, '-X', 'utf8', '-B', '-m', 'mittler', 'segment', tl]
+    x264_th = max(2, (os.cpu_count() or 4) // a.jobs) if a.jobs > 1 else 0
+    common_args = ['--encoder', a.encoder, '--scale', repr(a.scale), '--step', str(step)] + \
+                  (['--draft'] if a.draft else []) + \
+                  (['--no-cache'] if getattr(a, 'no_cache', False) else []) + \
+                  (['--x264-threads', str(x264_th)] if x264_th else []) + \
+                  (['--hwaccel', a.hwaccel] if a.hwaccel else []) + list(getattr(a, 'seg_extra', None) or [])
+
+    if nseg > a.jobs:
+        # 常駐ワーカープール（a.jobs 本だけ Python + Engine を起動し、全 nseg 区間を使い回してプロセス起動コストを排除）
+        q_lock = threading.Lock()
+        pool = {'next': 0, 'err': None}
+
+        def run_worker(w):
+            lf = open(tmp / f'worker{w:02d}.log', 'w', encoding='utf-8')
+            logs.append(lf)
+            p = subprocess.Popen(base_cmd + ['-', '--stdin'] + common_args,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=lf,
+                                 text=True, encoding='utf-8', errors='replace', cwd=str(here))
+            procs.append(p)
+            cur_i = None
             try:
-                done += int(Path(str(sg) + '.progress').read_text(encoding='utf-8') or 0)
-            except (OSError, ValueError):
-                pass
-        print(f'PROGRESS {done} {total} {time.time() - t_start:.0f}', flush=True)
-        for _ in range(8):  # 2 秒待つ（区間が並列の数より多いときは、1本終わったらすぐ次を始める）
-            time.sleep(0.25)
-            if len(procs) < nseg and sum(p.poll() is None for p in procs) < a.jobs:
+                while True:
+                    with q_lock:
+                        if pool['err'] is not None or pool['next'] >= nseg:
+                            break
+                        cur_i = pool['next']
+                        pool['next'] += 1
+                    task = json.dumps({'i': cur_i, 'out': str(segs[cur_i]), 't0': edges[cur_i] / eng.fps, 't1': edges[cur_i + 1] / eng.fps})
+                    try:
+                        p.stdin.write(task + '\n')
+                        p.stdin.flush()
+                    except OSError:
+                        break
+                    ok = False
+                    for line in p.stdout:
+                        s = line.strip()
+                        if s == f'@@SEG_OK {cur_i}':
+                            ok = True
+                            break
+                        lf.write(line)
+                        lf.flush()
+                    if not ok:
+                        with q_lock:
+                            if pool['err'] is None:
+                                pool['err'] = (cur_i, tmp / f'worker{w:02d}.log')
+                        break
+                    cur_i = None
+            finally:
+                try:
+                    p.stdin.close()
+                except OSError:
+                    pass
+                p.wait()
+                if p.returncode and cur_i is not None:
+                    with q_lock:
+                        if pool['err'] is None:
+                            pool['err'] = (cur_i, tmp / f'worker{w:02d}.log')
+
+        threads = [threading.Thread(target=run_worker, args=(w,), daemon=True) for w in range(a.jobs)]
+        for th in threads:
+            th.start()
+        while any(th.is_alive() for th in threads):
+            if cancel.exists():
+                with q_lock:
+                    pool['next'] = nseg
+                for p in list(procs):
+                    kill_tree(p)
+                for th in threads:
+                    th.join(timeout=10)
+                for lf in logs:
+                    lf.close()
+                cancel.unlink(missing_ok=True)
+                for _ in range(10):
+                    shutil.rmtree(tmp, ignore_errors=True)
+                    if not tmp.exists():
+                        break
+                    time.sleep(0.5)
+                print('CANCELLED', flush=True)
+                raise SystemExit(3)
+            done = 0
+            for sg in segs:
+                try:
+                    done += int(Path(str(sg) + '.progress').read_text(encoding='utf-8') or 0)
+                except (OSError, ValueError):
+                    pass
+            print(f'PROGRESS {done} {total} {time.time() - t_start:.0f}', flush=True)
+            for _ in range(8):
+                time.sleep(0.25)
+                if not any(th.is_alive() for th in threads) or cancel.exists():
+                    break
+        for th in threads:
+            th.join()
+        for lf in logs:
+            lf.close()
+        if pool['err'] is not None:
+            ei, elog = pool['err']
+            raise SystemExit(f'区間 {ei} が失敗: ' + elog.read_text(encoding='utf-8', errors='replace')[-2000:])
+    else:
+        def launch(i):
+            cmd = base_cmd + [str(segs[i]), '--from', repr(edges[i] / eng.fps), '--to', repr(edges[i + 1] / eng.fps)] + common_args
+            lf = open(tmp / f'seg{i:02d}.log', 'w', encoding='utf-8')
+            logs.append(lf)
+            procs.append(subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, cwd=str(here)))
+
+        def fill():  # 動いている区間が a.jobs 本より少なければ、次の区間を始める（失敗した区間があれば、もう始めない）
+            while len(procs) < nseg and sum(p.poll() is None for p in procs) < a.jobs and not any(p.returncode for p in procs):
+                launch(len(procs))
+
+        while True:
+            fill()
+            if not any(p.poll() is None for p in procs):
                 break
-    for lf in logs:
-        lf.close()
-    for i, p in enumerate(procs):
-        if p.returncode:
-            raise SystemExit(f'区間 {i} が失敗: ' + (tmp / f'seg{i:02d}.log').read_text(encoding='utf-8', errors='replace')[-2000:])
+            if cancel.exists():
+                for p in procs:  # 区間のプロセスと、その子の ffmpeg もまとめて止める（ffmpeg が残ると一時ファイルを消せない）
+                    kill_tree(p)
+                for p in procs:
+                    p.wait()
+                for lf in logs:
+                    lf.close()
+                cancel.unlink(missing_ok=True)
+                for _ in range(10):
+                    shutil.rmtree(tmp, ignore_errors=True)
+                    if not tmp.exists():
+                        break
+                    time.sleep(0.5)
+                print('CANCELLED', flush=True)
+                raise SystemExit(3)
+            done = 0
+            for sg in segs:
+                try:
+                    done += int(Path(str(sg) + '.progress').read_text(encoding='utf-8') or 0)
+                except (OSError, ValueError):
+                    pass
+            print(f'PROGRESS {done} {total} {time.time() - t_start:.0f}', flush=True)
+            for _ in range(8):  # 2 秒待つ（区間が並列の数より多いときは、1本終わったらすぐ次を始める）
+                time.sleep(0.25)
+                if len(procs) < nseg and sum(p.poll() is None for p in procs) < a.jobs:
+                    break
+        for lf in logs:
+            lf.close()
+        for i, p in enumerate(procs):
+            if p.returncode:
+                raise SystemExit(f'区間 {i} が失敗: ' + (tmp / f'seg{i:02d}.log').read_text(encoding='utf-8', errors='replace')[-2000:])
     print(f'PROGRESS {total} {total} {time.time() - t_start:.0f}', flush=True)
     a.cached_frames = 0  # ためた絵（fcache）を使ったコマの数（区間の <区間>.cached の合計）
     for sg in segs:
@@ -328,7 +439,7 @@ def _video(a, eng):
     if any(tr.get('kind') in ('tts', 'audio') for tr in eng.tl.get('tracks', [])):  # 音のトラックがあれば混ぜたもの（mix.py）
         from .mix import mix
         mixed = tmp / 'mix.wav'
-        print('mix', mix(a.timeline, mixed, a.t0, t1), flush=True)
+        print('mix', mix(a.timeline, mixed, a.t0, t1, use_cache=not getattr(a, 'no_cache', False)), flush=True)
         ain, aout = ['-i', str(mixed)], ['-t', f'{t1 - a.t0:.3f}']
     else:
         song = (eng.dir / eng.tl['audio']) if eng.tl.get('audio') else None
@@ -342,25 +453,31 @@ def _video(a, eng):
     pre = out.with_name(out.stem + '_premaster' + out.suffix) if ln else out  # 正規化するときは、まず正規化前（premaster）を書く
     # 区間が1つ（--jobs 1）なら、つながずにそのまま載せる（concat を通すと、頭のパケットに SPS・PPS が入って映像のストリームが元と変わる）
     vin = ['-i', str(segs[0])] if len(segs) == 1 else ['-f', 'concat', '-safe', '0', '-i', str(tmp / 'list.txt')]
-    subprocess.run(['ffmpeg', '-y', '-loglevel', 'error'] + vin + ain +
-                   ['-map', '0:v', '-map', '1:a', '-c:v', 'copy'] + aout + acodec + ['-movflags', '+faststart', str(pre)],
-                   check=True)
+    if ln:
+        # loudnorm が直後に最終 MP4 へ AAC と +faststart を付けて作り直すため、premaster.mp4 は映像のみ無再エンコードで出力
+        subprocess.run(['ffmpeg', '-y', '-loglevel', 'error'] + vin + ['-map', '0:v', '-c:v', 'copy', str(pre)], check=True)
+    else:
+        subprocess.run(['ffmpeg', '-y', '-loglevel', 'error'] + vin + ain +
+                       ['-map', '0:v', '-map', '1:a', '-c:v', 'copy'] + aout + acodec + ['-movflags', '+faststart', str(pre)],
+                       check=True)
     try:
-        _loudnorm(ln, tmp, out, pre, ea)
+        _loudnorm(ln, tmp, out, pre, ea, ain, aout)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)  # 失敗しても作業のフォルダ（_tmp）を残さない
     print('wrote', out, f'{count} frames in {a.jobs} jobs, {time.time() - t_start:.0f}s' + (f'（{step} コマに 1 コマ）' if step > 1 else '') +
           (f'（区間 {nseg}）' if nseg != a.jobs else '') + (f'（ためた絵 {a.cached_frames} コマ）' if getattr(a, 'cached_frames', 0) else ''))
 
 
-def _loudnorm(ln, tmp, out, pre, ea):
+def _loudnorm(ln, tmp, out, pre, ea, ain=None, aout=None):
     """書き出しの最後の音の正規化（settings.export.loudnorm があるとき。loudnorm.py）"""
     if ln:
         from .loudnorm import normalize
         mixed = tmp / 'mix.wav'
         keep = out.with_name(out.stem + '_premaster.wav')  # 正規化前の音（元の render/mix.wav に当たる）
         if mixed.exists():
-            shutil.copyfile(mixed, keep)
+            shutil.move(str(mixed), str(keep))
+        elif ain:
+            subprocess.run(['ffmpeg', '-y', '-loglevel', 'error'] + list(ain) + list(aout or []) + ['-map', '0:a:0', '-c:a', 'pcm_s16le', str(keep)], check=True)
         else:
             subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', str(pre), '-map', '0:a:0', '-c:a', 'pcm_s16le', str(keep)], check=True)
         print('LOUDNORM', flush=True)
@@ -409,12 +526,14 @@ def main():
     ap.add_argument('--rife-j')                                  # RIFE の -j（同じ）
     ap.add_argument('--chunks', type=int)                        # master：③ の区間の数（0・無し＝auto。master.py の render_chunks）
     ap.add_argument('--threads', type=int)                     # segment：OpenCV のスレッドの数（master が区間に渡す。付けなければ OpenCV の既定）
+    ap.add_argument('--x264-threads', type=int, default=0)     # segment：並列書き出し時の libx264 -threads 自動上限（タイムライン指定があればそちらが優先）
     ap.add_argument('--blender')                                 # Blender の 3D：blender.exe の場所（環境変数 MITTLER_BLENDER の代わり。区間のプロセスにも渡る）
     ap.add_argument('--no-cache', action='store_true')           # video・segment：ためた絵（fcache）を使わずに全部描く（描いた絵はためる）
     ap.add_argument('--stop')                                    # bake・bake-part：このファイルができたら止める（bake.py）
     ap.add_argument('--chunk', type=int)                         # bake：区間のコマ数（既定 bake.CHUNK）
     ap.add_argument('--first', type=int)                         # bake-part：描く最初と最後のコマ（どちらも入れる）
     ap.add_argument('--last', type=int)
+    ap.add_argument('--stdin', action='store_true')              # 常駐ワーカーモード（segment / bake-part）
     a = ap.parse_args()
     if a.blender:
         os.environ['MITTLER_BLENDER'] = a.blender
@@ -426,7 +545,7 @@ def main():
         if a.mode == 'bake':
             B.bake(a.timeline, a.t0, a.jobs, a.chunk or B.CHUNK, a.stop)
         else:
-            B.bake_part(a.timeline, a.first, a.last, a.stop)
+            B.bake_part(a.timeline, a.first, a.last, a.stop, stream=a.stdin)
         return
     if a.jobs is None:
         a.jobs = 1
@@ -464,9 +583,24 @@ def main():
                 Image.fromarray(img).save(out / f'still_{T:07.3f}.png')
                 print(f'still {T} {time.time() - t0:.2f}s', flush=True)
         elif a.mode == 'segment':
-            t1 = a.t1 if a.t1 is not None else eng.duration
-            n = segment(eng, a.out, a.t0, t1, a.encoder, a.scale, a.draft, a.step, a.master_out, a.down, a.no_cache)
-            print('wrote', a.out, n, 'frames')
+            if a.stdin:
+                from . import fcache
+                writer = fcache.AsyncWriter(max_pending=4) if (not a.no_cache and fcache.enabled(eng) and not a.master_out and max(1, int(a.step or 1)) == 1) else None
+                try:
+                    for line in sys.stdin:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        task = json.loads(line)
+                        segment(eng, task['out'], float(task['t0']), float(task['t1']), a.encoder, a.scale, a.draft, a.step, a.master_out, a.down, a.no_cache, writer=writer, x264_threads=a.x264_threads or None)
+                        print(f"@@SEG_OK {task['i']}", flush=True)
+                finally:
+                    if writer is not None:
+                        writer.close()
+            else:
+                t1 = a.t1 if a.t1 is not None else eng.duration
+                n = segment(eng, a.out, a.t0, t1, a.encoder, a.scale, a.draft, a.step, a.master_out, a.down, a.no_cache, x264_threads=a.x264_threads or None)
+                print('wrote', a.out, n, 'frames')
         else:
             video(a, eng)
     finally:

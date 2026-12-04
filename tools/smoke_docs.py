@@ -1,6 +1,6 @@
 """公開する文書の確かめ（文書どうし・文書とコードの食い違いのうち、機械で見られるもの）。標準ライブラリだけ。サーバーもブラウザも要らない。
   python -X utf8 tools/smoke_docs.py [-v]      （-v：見つけた行を全部出す）
-対象：追跡している *.md のうち、公開用のリポジトリに入るもの（`_非公開/` と `docs/作業記録/` の外）。
+対象：追跡している *.md のうち、公開用のリポジトリに入るもの（`_非公開/`・`docs/作業記録/`・`importers/` の外）。
 確かめること：
   LINK     Markdown のリンク [..](相対パス) の先が実在する
   PATH     バッククォートの中に出てくるこのリポジトリのパス（docs/・tools/・server/・editor/・pyengine/・setup/・skills/・templates/・effects_lib/・importers/ と根のファイル）が実在する
@@ -25,7 +25,7 @@ CC = Path(__file__).resolve().parent.parent
 VERBOSE = '-v' in sys.argv
 fails, infos = [], []
 
-PRIVATE = ('_非公開/', 'docs/作業記録/')
+PRIVATE = ('_非公開/', 'docs/作業記録/', 'importers/')  # importers/ は公開用の書き出し（tools/export_public.py の EXCLUDE）に入らない作者用の道具
 LOOSE = ('docs/H3受け渡し契約.md', 'docs/Suno受け渡し契約.md')  # OLDNAME・PERSONAL は数だけ（契約の実物の例）
 DIRS = 'docs|tools|server|editor|pyengine|setup|skills|templates|effects_lib|importers'
 ROOT_FILES = {'README.md', 'README.ja.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'AGENTS.md', 'CLAUDE.md', 'package.json', 'extension.js', 'extension_setup.js',

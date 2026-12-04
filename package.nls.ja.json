@@ -27,7 +27,7 @@
   "config.annotate.focusClaudeCode.description": "画面に書き込んで「AI に渡す」を押したとき、Claude Code の拡張（入力欄）を開いて前に出します。既定は開きません（書き込みは作品の .mittler/ に保存され、どの AI からも読めます）。",
   "config.pih3.dir.description": "pi-H3（この PC で動かすローカルの H3 fl2va）のフォルダです（中に ai/pih3.py があるところ）。動画化のエンジン「pi-H3」で使います。空の場合は環境変数 MITTLER_PIH3_DIR を使います。",
   "config.blender.path.description": "Blender 3D エフェクトで使う blender.exe のパスです（描画プロセスに環境変数 MITTLER_BLENDER として渡されます）。空の場合は、環境変数 MITTLER_BLENDER → 既定の場所（この Mittler に設定があり、実際に存在すれば）→ PATH 上の blender の順で探します。",
-  "config.cache.dir.description": "作り直せるためた絵（描いたコマ・マスター書き出しの中間・Blender の 3D の絵）の置き場です。空の場合は各作品の work/ に置きます。作品を Google ドライブ・OneDrive・Dropbox などで同期・バックアップしている場合に設定すると、何千枚ものためた絵が送られなくなります。作品ごとにサブフォルダを作ります。変えたらウィンドウを再読み込みしてください。",
+  "config.cache.dir.description": "再生成可能なフレームキャッシュ（描画済みフレーム・マスター書き出しの中間ファイル・Blender 3D キャッシュ）の保存先です。空の場合は各プロジェクトの work/ に保存します。プロジェクトを Google ドライブ・OneDrive・Dropbox などで同期・バックアップしている場合に設定すると、大量のキャッシュが同期されなくなります。プロジェクトごとにサブフォルダを作成します。変更後はウィンドウを再読み込みしてください。",
   "config.master.esrgan.description": "マスター書き出しのアップスケールに使う Real-ESRGAN（ncnn-vulkan）の実行ファイルです。空の場合は既定の場所（この Mittler にあれば）を使います。無ければここにパスを指定してください。",
   "config.master.esrganModel.description": "マスター書き出しのアップスケールに使うモデル名です。空の場合は realesr-animevideov3 を使います。",
   "config.master.rife.description": "マスター書き出しのフレーム補間に使う RIFE（ncnn-vulkan）の実行ファイルです。空の場合は既定の場所（この Mittler にあれば）を使います。無ければここにパスを指定してください。",

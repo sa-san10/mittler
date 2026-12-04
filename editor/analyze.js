@@ -23,9 +23,8 @@
     if (!(S.multi && S.multi.has(f.clip.id))) select(f.clip.id);
     const ks = BY_TYPE[f.clip.type] || [];
     closeMenu(); menu = document.createElement('div'); menu.id = 'ctxMenu';
-    menu.innerHTML = `<div class="cmh">${esc($t('an2.menuHead', { name: '' }))}${esc(clipLabel(f.clip)).slice(0, 40)}</div>`
-      + (ks.length ? ks.map(k => `<button data-an="${k}">${esc(lab(k))}</button>`).join('') : `<div class="tdim">${$t('an2.none')}</div>`)
-      + `<div class="tdim">${$t('an2.note')}</div>`;
+    menu.innerHTML = `<div class="cmh" title="${esc($t('an2.note'))}">${esc($t('an2.menuHead', { name: '' }))}${esc(clipLabel(f.clip)).slice(0, 40)}</div>`
+      + (ks.length ? ks.map(k => `<button data-an="${k}">${esc(lab(k))}</button>`).join('') : `<div class="tdim">${$t('an2.none')}</div>`);
     document.body.appendChild(menu);
     const w = menu.offsetWidth, h = menu.offsetHeight;
     menu.style.left = Math.min(e.clientX, innerWidth - w - 6) + 'px'; menu.style.top = Math.min(e.clientY, innerHeight - h - 6) + 'px';

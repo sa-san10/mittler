@@ -75,8 +75,7 @@
     const box = document.createElement('div'); box.className = 'planSec musicSec'; box.dataset.clip = c.id;
     const m = c.music;
     if (!m) {
-      box.innerHTML = `<h3>${T('title')}</h3><div class="tdim">${esc(T('intro1', { id: c.id }))}
-        ${esc(T('intro2', { src: c.src || T('none') }))}</div><div class="btns"><button class="muMake">${T('make')}</button></div>`;
+      box.innerHTML = `<h3 title="${esc(T('intro1', { id: c.id }) + '\n' + T('intro2', { src: c.src || T('none') }))}">${T('title')}</h3><div class="btns"><button class="muMake">${T('make')}</button></div>`;
       el.appendChild(box);
       box.querySelector('.muMake').onclick = () => change(() => { c.music = blank(); });
       return;
@@ -94,18 +93,16 @@
           ${T('confirm4')}</div>
           <div class="btns"><button class="primary muYes">${T('yes')}</button><button class="muNo">${$t('an.cancel')}</button></div></div>` : '');
     }).join('');
-    box.innerHTML = `<h3>${T('title')}</h3>
-      <label class="mlab">${T('prompt')}</label><textarea data-m="prompt" spellcheck="false">${esc(m.prompt || '')}</textarea>
-      <label class="mlab">${T('lyrics')}</label><textarea data-m="lyrics" spellcheck="false" class="short">${esc(m.lyrics || '')}</textarea>
+    box.innerHTML = `<h3 title="${esc(T('who', { id: c.id }) + '\n\n' + T('stems'))}">${T('title')}</h3>
+      <label class="mlab" title="${esc(T('prompt.tip'))}">${T('prompt')}</label><textarea data-m="prompt" spellcheck="false">${esc(m.prompt || '')}</textarea>
+      <label class="mlab" title="${esc(T('lyrics.tip'))}">${T('lyrics')}</label><textarea data-m="lyrics" spellcheck="false" class="short">${esc(m.lyrics || '')}</textarea>
       <div class="form"><label>${T('style')}</label><input data-m="style" type="text" value="${esc(m.style || '')}" placeholder="lo-fi piano / electro swing">
         <label>${T('songTitle')}</label><input data-m="title" type="text" value="${esc(m.title || '')}">
         <label>${T('inst')}</label><input data-m="instrumental" type="checkbox" ${m.instrumental ? 'checked' : ''}>
         <label>${T('dur')}</label><input data-m="duration" type="number" min="15" max="360" step="1" value="${m.duration != null ? esc(m.duration) : ''}" placeholder="${esc(T('dur.ph'))}"></div>
-      <div class="tdim">${esc(T('who', { id: c.id }))}</div>
       ${ad ? `<div class="muWait">${esc(T('wait', { id: ad.take, title: adk && adk.title ? $t('cm.q', { x: adk.title }) : '' }))}<button class="muCancel">${T('cancelWait')}</button></div>` : ''}
       ${rows ? `<div class="vtakes">${rows}</div>` : `<div class="empty">${T('noTakes')}</div>`}
-      <div class="mplayer" hidden></div>
-      <div class="tdim">${T('stems')}</div>`;
+      <div class="mplayer" hidden></div>`;
     el.appendChild(box);
     box.querySelectorAll('[data-m]').forEach(inp => inp.onchange = () => change(() => {
       c.music = Object.assign(blank(), c.music || {});

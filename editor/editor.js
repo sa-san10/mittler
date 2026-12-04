@@ -132,31 +132,51 @@ function requestExact() {
   if (S.exactT === t && !$('frameImg').hidden) return;
   // 描き終わるまで前の絵を出したままにする（隠すと、その間は再生用の動画か黒が見えてチカチカして、目に悪い）
   $('gradeCv').hidden = true;
-  // Blender の 3D のクリップがかかっている時刻は、ためた絵が無いと下描きに数秒かかるので、それと分かる札に
-  const bl = (S.tl.tracks || []).some(tr => !tr.hidden && (tr.clips || []).some(c => c.type === 'effect' && !c.disabled && fxMeta(c).blender && c.start <= t && t < c.start + c.dur));
-  showSrc($('frameImg').hidden ? $L('src.proxyRendering', { name: proxyName() }) : $L(bl ? 'src.blRendering' : 'src.prevRendering'));
   clearTimeout(exactTimer);
+  abortExact();  // スクラブ中に前の描画待ちを即座に取り消して接続枠を解放
   const id = ++S.reqId, ver = S.ver;  // 先に番号を振る（前の時刻の返事が遅れて届いても出さない）
-  exactTimer = setTimeout(async () => {
-    // 前に頼んだ絵がまだなら取り消す（描くのが重い作品で頼みが積もり、ブラウザの同時接続（1つのサーバーに6本）が埋まって
-    // 再生用の動画が読めなくなった。2026-10-24 muse-cut）。live=1：サーバーも、描いている1枚と待っている最新の1枚だけにする
-    abortExact(); const ctl = S.exactCtl = new AbortController();
-    try {
-      const r = await api(`/api/frame?t=${t}&live=1&scale=${S.pvScale}`, { cache: 'no-store', signal: ctl.signal });
-      if (r.status === 409) return;  // もっと新しい頼みに置きかわった
-      if (!r.ok) { const txt = await r.text(); showRenderErr(t, txt); setStatus($L('st.renderError', { err: txt.slice(-300) }), 'bad', { toast: false }); return; }
-      const ms = r.headers.get('x-mittler-ms'); const blob = await r.blob();
+  // 縮小プレビュー（幅 960 以下相当）で最新キャッシュ地図に鍵があれば、immutable な /api/cframe を即座に使う（serve.py を経由しない）
+  const cKey = (S.pvScale <= 0.5 || (S.tl && S.tl.width <= 960)) && window.MITTLER_CACHE && MITTLER_CACHE.keyAt && MITTLER_CACHE.keyAt(t);
+  const fetchLive = () => {
+    // Blender の 3D のクリップがかかっている時刻は、ためた絵が無いと下描きに数秒かかるので、それと分かる札に
+    const bl = (S.tl.tracks || []).some(tr => !tr.hidden && (tr.clips || []).some(c => c.type === 'effect' && !c.disabled && fxMeta(c).blender && c.start <= t && t < c.start + c.dur));
+    showSrc($('frameImg').hidden ? $L('src.proxyRendering', { name: proxyName() }) : $L(bl ? 'src.blRendering' : 'src.prevRendering'));
+    exactTimer = setTimeout(async () => {
+      abortExact(); const ctl = S.exactCtl = new AbortController();
+      try {
+        const r = await api(`/api/frame?t=${t}&live=1&scale=${S.pvScale}`, { cache: 'no-store', signal: ctl.signal });
+        if (r.status === 409) return;  // もっと新しい頼みに置きかわった
+        if (!r.ok) { const txt = await r.text(); showRenderErr(t, txt); setStatus($L('st.renderError', { err: txt.slice(-300) }), 'bad', { toast: false }); return; }
+        const ms = r.headers.get('x-mittler-ms'); const blob = await r.blob();
+        if (id !== S.reqId || S.playing || snapFrame(S.t) !== t) return;
+        if (S.exactUrl) URL.revokeObjectURL(S.exactUrl);
+        S.exactUrl = URL.createObjectURL(blob); S.exactT = t; S.shownVer = ver;
+        const img = $('frameImg'); img.src = S.exactUrl; img.hidden = false;
+        showSrc(r.headers.get('x-mittler-cache') === 'disk' ? $L('src.cached', { sec: (ms / 1000).toFixed(1) })  // ディスクにためた絵（書き出し・前に描いたコマ。fcache）
+          : S.pvScale < 1 ? $L('src.currentScaled', { sec: (ms / 1000).toFixed(1), k: Math.round(1 / S.pvScale) }) : $L('src.current', { sec: (ms / 1000).toFixed(1) }));
+        showRenderErr(null);
+        if (statusIs('st.renderError', 'st.renderNoConn', 'st.renderer')) setStatus('');  // 消すのは描画のエラーだけ（生成・保存などの知らせは残す）
+      } catch (e) { if (e.name !== 'AbortError') setStatus($L('st.renderNoConn', { err: e.message }), 'bad', { toast: false }); }
+      finally { if (S.exactCtl === ctl) S.exactCtl = null; }
+    }, 80);
+  };
+  if (cKey) {
+    const u = `/api/cframe?k=${cKey}&token=${TOKEN}`;
+    const im = new Image();
+    im.onload = () => {
       if (id !== S.reqId || S.playing || snapFrame(S.t) !== t) return;
-      if (S.exactUrl) URL.revokeObjectURL(S.exactUrl);
-      S.exactUrl = URL.createObjectURL(blob); S.exactT = t; S.shownVer = ver;
-      const img = $('frameImg'); img.src = S.exactUrl; img.hidden = false;
-      showSrc(r.headers.get('x-mittler-cache') === 'disk' ? $L('src.cached', { sec: (ms / 1000).toFixed(1) })  // ディスクにためた絵（書き出し・前に描いたコマ。fcache）
-        : S.pvScale < 1 ? $L('src.currentScaled', { sec: (ms / 1000).toFixed(1), k: Math.round(1 / S.pvScale) }) : $L('src.current', { sec: (ms / 1000).toFixed(1) }));
+      if (S.exactUrl) { URL.revokeObjectURL(S.exactUrl); S.exactUrl = null; }
+      const img = $('frameImg'); img.src = u; img.hidden = false;
+      S.exactT = t; S.shownVer = ver;
+      showSrc($L('src.cached', { sec: '0.0' }));
       showRenderErr(null);
-      if (statusIs('st.renderError', 'st.renderNoConn', 'st.renderer')) setStatus('');  // 消すのは描画のエラーだけ（生成・保存などの知らせは残す）
-    } catch (e) { if (e.name !== 'AbortError') setStatus($L('st.renderNoConn', { err: e.message }), 'bad', { toast: false }); }
-    finally { if (S.exactCtl === ctl) S.exactCtl = null; }
-  }, 80);
+      if (statusIs('st.renderError', 'st.renderNoConn', 'st.renderer')) setStatus('');
+    };
+    im.onerror = () => { if (id === S.reqId && !S.playing && snapFrame(S.t) === t) fetchLive(); };
+    im.src = u;
+    return;
+  }
+  fetchLive();
 }
 // 描画のエラーを画面の上の箱に出す（文は選んでコピーできる。次にその時刻が描けたら消える）。t が null なら消す。
 // 上のバーの 1 行の知らせは短く切れ、ツールチップは画面を撮ろうとすると消えて、全文を写せなかったため（2026-11-22）。
@@ -185,14 +205,20 @@ function copyRenderErr() {
   if (c) c.onclick = copyRenderErr;
   if (x) x.onclick = () => { if (S.renderErr) S.renderErrClosed = S.renderErr.text; $('renderErr').hidden = true; $('screen').classList.remove('hasErr'); };
 })();
-function abortExact() { if (S.exactCtl) { try { S.exactCtl.abort(); } catch (e) { } S.exactCtl = null; } }
+function abortExact() {
+  if (S.exactCtl) { try { S.exactCtl.abort(); } catch (e) { } S.exactCtl = null; }
+  if (S.playCtl) { try { S.playCtl.abort(); } catch (e) { } S.playCtl = null; }
+}
 async function fetchFrame(t) {
+  if (S.playCtl) { try { S.playCtl.abort(); } catch (e) { } }
+  const ctl = S.playCtl = new AbortController();
   try {
-    const r = await api(`/api/frame?t=${t}&q=70&live=1&scale=${S.pvScale}`, { cache: 'no-store' }); if (!r.ok) return;
+    const r = await api(`/api/frame?t=${t}&q=70&live=1&scale=${S.pvScale}`, { cache: 'no-store', signal: ctl.signal }); if (!r.ok) return;
     const blob = await r.blob(); if (!S.playing) return;
     if (S.exactUrl) URL.revokeObjectURL(S.exactUrl);
     S.exactUrl = URL.createObjectURL(blob); const img = $('frameImg'); img.src = S.exactUrl; img.hidden = false;
   } catch (e) { }
+  finally { if (S.playCtl === ctl) S.playCtl = null; }
 }
 // 画面で起きたことを VS Code の記録（サーバーの標準エラー）に残す
 // 編集画面の記録（サーバーのログにも送る）。最近のものは手元にも残して、上のバーの知らせを押すと出る窓（openLogPanel）に出す
@@ -261,10 +287,10 @@ function setPlaying(on) {
       S.proxyWatch = setTimeout(watch, 250);
     } else proxyFail(v.error ? $L('pf.unreadable', { code: v.error.code }) : $L('pf.none'));
     if (S.cachePlay) {
-      // ためた絵で流すときは、最初の絵を読み込んでから時計と音を動かす（editor/cacheplay.js の prime。最大 1.5 秒）
+      // ためた絵で流すときは、最初の絵と再生位置の音声を読み込んでから時計と音を動かす（最大 1.5 秒）
       const gen = S.playGen = (S.playGen || 0) + 1, t0 = S.t;
       MITTLER_CACHE.show(t0);
-      MITTLER_CACHE.prime(t0).then(() => {
+      Promise.all([MITTLER_CACHE.prime(t0), ownAudio && MITTLER_AUDIO.prime ? MITTLER_AUDIO.prime(t0, 400) : Promise.resolve()]).then(() => {
         if (!S.playing || !S.cachePlay || S.playGen !== gen) return;  // 待っている間に止めた・もう一度押した
         S.clock = { t0, at: performance.now() };
         if (ownAudio) window.MITTLER_AUDIO.start(t0);
@@ -321,8 +347,11 @@ const fxDoc = fx => pickLang(fx && fx.doc, fx && fx.doc_en) || '';
 // クリップの窓（どこをつかめるか）・動かす・伸び縮みの計算は editor/ops.js（API の split・ripple・gaps・stretch と同じ）
 const win = c => OPS.clipWin(c, fxMeta);
 const CE = () => OPS.clipEdit(S.tl, opsEnv());
-// 素材の根（タイムラインの root）からのパスを URL に
+// 素材の根（タイムラインの root）からのパスを URL に（mediaUrl は更新回数 S.assetVer を付けて同名上書きでもキャッシュを更新）
 const rootUrl = p => '/project/' + (S.tl.root && S.tl.root !== '.' ? S.tl.root.replace(/\/$/, '') + '/' : '') + String(p).split('/').map(encodeURIComponent).join('/');
+const mediaUrl = p => rootUrl(p) + (S.assetVer ? '?v=' + S.assetVer : '');
+const imgThumbUrl = (p, h = 160) => `/api/imgthumb?src=${encodeURIComponent(p)}&h=${h}${S.assetVer ? '&v=' + S.assetVer : ''}&token=${TOKEN}`;
+const projThumbUrl = (p, h = 160) => `/api/imgthumb?src=${encodeURIComponent(p)}&h=${h}&base=project${S.assetVer ? '&v=' + S.assetVer : ''}&token=${TOKEN}`;
 const charOf = id => ((S.chars || {}).characters || []).find(c => c.id === id);
 function clipLabel(c) {
   if (c.type === 'effect') { const l = c.label || fxLabel(fxMeta(c), c.effect); return (c.cut != null ? c.cut + $t('sep.bar') : '') + l; }
@@ -341,33 +370,40 @@ function opsEnv() {
 }
 // 映像クリップのスタートフレーム（小さな絵）：URL にクリップの中身の印を付けて、ブラウザに覚えてもらう。読み込むのは同時に2つまで、再生中は読まない
 // （いっぺんに頼むと、ブラウザの同時接続（6本）が埋まって再生用の動画が読めなくなり、リアルタイム描画に落ちていた。2026-10-21）
-const THUMB_OK = new Set(); const thumbQ = []; let thumbBusy = 0;
+const THUMB_OK = new Set(), THUMB_INFLIGHT = new Set(); const thumbQ = []; let thumbBusy = 0;
 function thumbUrl(c) {
   const sig = JSON.stringify([c.src, c.in || 0, c.speed || 1, c.warp || null, c.land || 0, c.land ? c.dur : 0]);
   let h = 0; for (let i = 0; i < sig.length; i++) h = (h * 31 + sig.charCodeAt(i)) | 0;
   return `/api/thumb?clip=${encodeURIComponent(c.id)}&v=${(h >>> 0).toString(36)}${S.assetVer ? '&a=' + S.assetVer : ''}&token=${TOKEN}`;  // ffmpeg を動かす GET なのでトークン（img はヘッダーを付けられない）
 }
 function loadThumbs() {
+  const wr = $('lanesWrap'), vx0 = wr ? wr.scrollLeft : 0, vx1 = vx0 + (wr ? wr.clientWidth : 2000);
+  const vis = [], rest = [];
   for (const el of document.querySelectorAll('#laneList .clip.thumb[data-thumb]')) {
     const u = el.dataset.thumb;
     if (THUMB_OK.has(u)) { el.style.backgroundImage = `url('${u}')`; continue; }
-    if (!thumbQ.includes(u)) thumbQ.push(u);
+    if (THUMB_INFLIGHT.has(u) || thumbQ.includes(u)) continue;
+    const x0 = parseFloat(el.style.left) || 0, x1 = x0 + (parseFloat(el.style.width) || 0);
+    if (x1 >= vx0 && x0 <= vx1) vis.push(u); else rest.push(u);
   }
+  for (const u of vis.reverse()) if (!thumbQ.includes(u)) thumbQ.unshift(u);  // 画面内のクリップを優先
+  for (const u of rest) if (!thumbQ.includes(u)) thumbQ.push(u);
   pumpThumbsUi();
 }
 function pumpThumbsUi() {
   while (thumbBusy < 2 && thumbQ.length && !S.playing) {
-    const u = thumbQ.shift(); if (THUMB_OK.has(u)) continue; thumbBusy++;
+    const u = thumbQ.shift(); if (THUMB_OK.has(u) || THUMB_INFLIGHT.has(u)) continue;
+    thumbBusy++; THUMB_INFLIGHT.add(u);
     const im = new Image();
-    im.onload = () => { THUMB_OK.add(u); thumbBusy--; document.querySelectorAll(`#laneList .clip.thumb[data-thumb="${CSS.escape(u)}"]`).forEach(el => { el.style.backgroundImage = `url('${u}')`; }); pumpThumbsUi(); };
-    im.onerror = () => { thumbBusy--; pumpThumbsUi(); };
+    im.onload = () => { THUMB_OK.add(u); THUMB_INFLIGHT.delete(u); thumbBusy--; document.querySelectorAll(`#laneList .clip.thumb[data-thumb="${CSS.escape(u)}"]`).forEach(el => { el.style.backgroundImage = `url('${u}')`; }); pumpThumbsUi(); };
+    im.onerror = () => { THUMB_INFLIGHT.delete(u); thumbBusy--; pumpThumbsUi(); };
     im.src = u;
   }
 }
 function clipHTML(c) {
   const l = c.start * S.pps, w = Math.max(3, c.dur * S.pps); let inner = '', cls = 'clip ' + c.type, bg = '', extra = '';
   if (c.type === 'effect') cls += ' fx-' + c.effect;
-  if (c.type === 'image') bg = `background-image:url('${rootUrl(c.src)}')`;
+  if (c.type === 'image') bg = `background-image:url('${imgThumbUrl(c.src, 96)}')`;
   if (c.type === 'tts') {
     const ch = charOf(c.character); if (ch && ch.color) bg = `border-left:4px solid ${ch.color}`; if (!(c.takes || []).length) cls += ' pending';
     const ov = S.ttsOverlap && S.ttsOverlap.get(c.id), o = ov && findClip(ov);  // 同じトラックのセリフと重なっている（editor/ops.js の ttsOverlaps）
@@ -380,14 +416,14 @@ function clipHTML(c) {
   if (c.type === 'video') { const u = thumbUrl(c); bg = THUMB_OK.has(u) ? `background-image:url('${u}')` : ''; cls += ' thumb'; extra = ` data-thumb="${esc(u)}"`; if (window.MITTLER_WARP) inner += MITTLER_WARP.lane(c); }  // スタートフレーム（loadThumbs）・速さの線（warp.js）
   if (c.type === 'keyframes') {
     const done = !!c.activeTake; if (done) cls += ' done';
-    if (c.startFrame) inner += `<div class="kf a" style="background-image:url('/project/${encodeURI(c.startFrame)}')"></div>`;
-    if (c.endFrame) inner += `<div class="kf b" style="background-image:url('/project/${encodeURI(c.endFrame)}')"></div>`;
+    if (c.startFrame) inner += `<div class="kf a" style="background-image:url('${projThumbUrl(c.startFrame, 96)}')"></div>`;
+    if (c.endFrame) inner += `<div class="kf b" style="background-image:url('${projThumbUrl(c.endFrame, 96)}')"></div>`;
     inner += `<span class="badge">${done ? $t('clip.takesN', { n: (c.takes || []).length }) : $t('clip.notGenerated')}</span>`;
   }
   if (c.type === 'plan') {  // 動画化予定：左にスタート・右にエンドの絵、状態のしるし
     const a = (c.start_frame || {}).src, b = (c.end_frame || {}).src, v = c.video || {};
-    if (a) inner += `<div class="kf a" style="background-image:url('${rootUrl(a)}')"></div>`;
-    if (b) inner += `<div class="kf b" style="background-image:url('${rootUrl(b)}')"></div>`;
+    if (a) inner += `<div class="kf a" style="background-image:url('${imgThumbUrl(a, 96)}')"></div>`;
+    if (b) inner += `<div class="kf b" style="background-image:url('${imgThumbUrl(b, 96)}')"></div>`;
     const st = $t(v.adopted ? 'plan.badge.adopted' : (v.takes || []).length ? 'plan.badge.videos' : a && b ? 'plan.badge.both' : a ? 'plan.badge.start' : b ? 'plan.badge.end' : 'plan.badge.none', { n: (v.takes || []).length });
     inner += `<span class="badge">${st}</span>`; if (v.adopted) cls += ' done';
   }
@@ -397,9 +433,9 @@ function clipHTML(c) {
 }
 function metaHTML(m) {
   if (m.kind === 'beats') {
-    if (Array.isArray(m.items)) return m.items.map(b => `<div class="beat${b[1] ? ' down' : ''}" style="left:${b[0] * S.pps}px"></div>`).join('');
+    if (Array.isArray(m.items)) return m.items.map(b => `<div class="beat${b[1] ? ' down' : ''}" data-t="${b[0]}" style="left:${b[0] * S.pps}px"></div>`).join('');
     const times = m.times || []; const per = 60 / (S.tl.bpm || 120), db = S.tl.downbeat || 0;
-    return times.map(t => `<div class="beat${Math.abs(((t - db) / per) % 4) < .05 || Math.abs(((t - db) / per) % 4 - 4) < .05 ? ' down' : ''}" style="left:${t * S.pps}px"></div>`).join('');
+    return times.map(t => `<div class="beat${Math.abs(((t - db) / per) % 4) < .05 || Math.abs(((t - db) / per) % 4 - 4) < .05 ? ' down' : ''}" data-t="${t}" style="left:${t * S.pps}px"></div>`).join('');
   }
   const isCut = m.kind === 'cuts', CM = window.MITTLER_CUTMETA;
   const txt = it => isCut ? $t('cut.label', { label: it.label }) + (it.togaki ? '　' + it.togaki : it.lyric ? '　' + it.lyric : '') : m.kind === 'sections' ? $t('meta.strength', { v: it.value }) : (it.who ? it.who + $t('sep.who') : '') + (it.text || '');
@@ -475,8 +511,34 @@ function buildRuler(totalW) {
 S.linkOn = (() => { try { return localStorage.getItem('cc.linkOn') !== '0'; } catch (e) { return true; } })();
 const linkGroup = id => CE().linkGroup(id, S.linkOn);  // editor/ops.js（API の --no-link でなければ連動オン）
 const selIds = () => [...new Set([...(S.multi || []), ...(S.sel ? [S.sel] : [])])].filter(id => findClip(id));
+function relayoutTimeline() {
+  const ll = $('laneList');
+  if (!ll || !ll.firstElementChild || !S.tl) { buildTimeline(); return; }
+  const totalW = (dur() + padSec()) * S.pps + 24;
+  $('lanes').style.width = totalW + 'px';
+  for (const lane of ll.children) lane.style.width = totalW + 'px';
+  const cmap = new Map();
+  for (const tr of S.tl.tracks || []) for (const c of tr.clips || []) cmap.set(c.id, c);
+  for (const el of ll.querySelectorAll('.clip[data-id]')) {
+    const c = cmap.get(el.dataset.id); if (!c) continue;
+    el.style.left = (c.start * S.pps) + 'px';
+    el.style.width = Math.max(3, c.dur * S.pps) + 'px';
+    if ((c.type === 'audio' || c.type === 'tts') && window.MITTLER_CUT && MITTLER_CUT.relayoutAudio) MITTLER_CUT.relayoutAudio(el, c);
+  }
+  const mmap = new Map((S.tl.meta || []).map(m => [m.id, m]));
+  for (const el of ll.querySelectorAll('.beat[data-t]')) el.style.left = (+el.dataset.t * S.pps) + 'px';
+  for (const el of ll.querySelectorAll('.item[data-meta]')) {
+    const m = mmap.get(el.dataset.meta), it = m && m.items && m.items[+el.dataset.i]; if (!it) continue;
+    el.style.left = (it.start * S.pps) + 'px';
+    el.style.width = Math.max(3, (it.end - it.start) * S.pps) + 'px';
+  }
+  buildRuler(totalW);
+  $('playhead').style.left = (S.t * S.pps) + 'px';
+  const ez = $('endZone'); if (ez) { ez.hidden = false; ez.style.left = (dur() * S.pps) + 'px'; ez.style.width = (padSec() * S.pps + 24) + 'px'; }
+}
 function markSel() {
   document.querySelectorAll('#laneList .clip').forEach(el => { const id = el.dataset.id; el.classList.toggle('sel', id === S.sel); el.classList.toggle('msel', id !== S.sel && !!(S.multi && S.multi.has(id))); });
+  document.querySelectorAll('#headList .head[data-track]').forEach(el => el.classList.toggle('selt', el.dataset.track === S.selTrack));
   if (window.MITTLER_CUT) MITTLER_CUT.refresh();
 }
 function select(id, add) {
@@ -511,11 +573,10 @@ function refreshDurBtn() {
   b.innerHTML = `${MITTLER_ICON('timer')} ${esc(fmt(dur()).replace(/\.?0+$/, ''))}`;
   if (!$('durMenu').hidden && document.activeElement && document.activeElement.id === 'durIn') return;  // 数字を打っているあいだは作り直さない（打った数字が消えないように）
   const ce = contentEnd(false), ca = contentEnd(true);
-  $('durMenu').innerHTML = `<div class="dm"><label>${$t('dur.label')}</label><input id="durIn" type="number" step="${1 / fps()}" min="${1 / fps()}" value="${+dur().toFixed(3)}"><button data-d="set">${$t('dur.set')}</button></div>
+  $('durMenu').innerHTML = `<div class="dm"><label title="${esc($t('dur.note'))}">${$t('dur.label')}</label><input id="durIn" type="number" step="${1 / fps()}" min="${1 / fps()}" value="${+dur().toFixed(3)}"><button data-d="set">${$t('dur.set')}</button></div>
     <div class="dm"><button data-d="+5">${$t('dur.plus', { n: 5 })}</button><button data-d="+10">${$t('dur.plus', { n: 10 })}</button><button data-d="+30">${$t('dur.plus', { n: 30 })}</button></div>
     <div class="dm"><button data-d="fit" ${ce > 0 ? '' : 'disabled'}>${$t('dur.fit', { t: fmt(ce) })}</button></div>
-    ${ca > ce + 1e-6 ? `<div class="dm"><button data-d="fitAll">${$t('dur.fitAll', { t: fmt(ca) })}</button></div>` : ''}
-    <div class="tdim">${$t('dur.note')}</div>`;
+    ${ca > ce + 1e-6 ? `<div class="dm"><button data-d="fitAll">${$t('dur.fitAll', { t: fmt(ca) })}</button></div>` : ''}`;
 }
 function setDuration(sec) {
   const v = +(Math.round(Math.max(1 / fps(), sec) * fps()) / fps()).toFixed(6); if (Math.abs(v - dur()) < 1e-9) return;
@@ -765,7 +826,7 @@ function buildMetaPanel() {
   const ms = metaList();
   if (!ms.length) { $('metaTabs').innerHTML = ''; $('metaBody').innerHTML = `<div class="empty">${$t('meta.none')}</div>`; return; }
   if (!ms.some(m => m.id === S.metaTab)) S.metaTab = (ms.find(m => m.kind === 'lyrics') || ms[0]).id;
-  $('metaTabs').innerHTML = ms.map(m => `<button class="tab${m.id === S.metaTab ? ' on' : ''}" data-id="${esc(m.id)}">${esc(m.name || KIND[m.kind] || m.kind)}<span class="n">${m.items.length}</span></button>`).join('');
+  $('metaTabs').innerHTML = ms.map(m => `<button class="tab${m.id === S.metaTab ? ' on' : ''}" data-id="${esc(m.id)}"${m.kind === 'cuts' ? ` title="${esc($t('meta.cutNote'))}"` : ''}>${esc(m.name || KIND[m.kind] || m.kind)}<span class="n">${m.items.length}</span></button>`).join('');
   const m = curMeta(), isCut = m.kind === 'cuts', CM = window.MITTLER_CUTMETA;
   // 行 i が指す項目（並び直しのあとも、作ったときの項目を指す）と世代。作り直しで外れる古い欄が
   // フォーカスを失うときに出す change は、古い世代なので無視する（新しい並びの別の項目に当たっていた）
@@ -788,7 +849,7 @@ function buildMetaPanel() {
     return `<div class="mrow" data-i="${i}" data-gen="${gen}"><div class="mhead"><button class="jump" title="${esc($t('meta.jump'))}">${fmt(it.start)}</button>${times}<button class="mdel" title="${esc($t('meta.del'))}">×</button></div>${fs}</div>`;
   }).join('');
   $('metaBody').innerHTML = (isCut
-    ? `<div class="btns"><button id="mSplit">${$t(m.items.length ? 'meta.split' : 'meta.firstCut')}</button>${(() => { const n = CM ? m.items.filter(x => CM.mismatch(x)).length : 0; return n ? `<button id="mAlignAll" title="${esc($t('meta.alignAll.tip'))}">${$t('meta.alignAll', { n })}</button>` : ''; })()}</div><div class="empty mnote">${$t('meta.cutNote')}</div>`
+    ? `<div class="btns"><button id="mSplit" title="${esc($t('meta.cutNote'))}">${$t(m.items.length ? 'meta.split' : 'meta.firstCut')}</button>${(() => { const n = CM ? m.items.filter(x => CM.mismatch(x)).length : 0; return n ? `<button id="mAlignAll" title="${esc($t('meta.alignAll.tip'))}">${$t('meta.alignAll', { n })}</button>` : ''; })()}</div>`
     : `<div class="btns"><button id="mAdd">${$t('meta.addHere')}</button></div>`) + rows;
   S.metaNow = -2; updateMetaNow(true);
 }
@@ -926,10 +987,9 @@ function previewGradeWith(v, p0) {
 // クリップを動かす・分ける・写すと色も一緒。カットの色の卓とは別で、両方かかる。全部 1 なら JSON に書かない（grade を消す＝元の絵とビット単位で同じ）
 function clipGradeHTML(c) {
   const p = c.grade || {};
-  return `<div class="cgrade"><h3>${$t('cgrade.title')}</h3>` + GK.map(([k, nm]) =>
+  return `<div class="cgrade"><h3 title="${esc($t('cgrade.note'))}">${$t('cgrade.title')}</h3>` + GK.map(([k, nm]) =>
     `<div class="slider"><span>${nm}</span><input data-cg="${k}" type="range" min="0.5" max="1.5" step="0.01" value="${p[k] != null ? p[k] : 1}"><span data-cgv="${k}">${(p[k] != null ? p[k] : 1).toFixed(2)}</span></div>`).join('')
-    + `<div class="btns"><button data-cg="reset" ${c.grade ? '' : 'disabled'}>${$t('grade.reset')}</button></div>
-    <div class="tdim">${$t('cgrade.note')}</div></div>`;
+    + `<div class="btns"><button data-cg="reset" ${c.grade ? '' : 'disabled'}>${$t('grade.reset')}</button></div></div>`;
 }
 function bindClipGrade(el, c) {
   const sec = el.querySelector('.cgrade'); if (!sec) return;
@@ -1207,7 +1267,7 @@ $('headList').addEventListener('click', e => {
   const m = e.target.closest('.mute'); const h = e.target.closest('.head'); const v = e.target.closest('.vis');
   if (m) { const tr = S.tl.tracks.find(t => t.id === m.dataset.track); if (tr) change(() => { if (tr.muted || tr.hidden) { delete tr.muted; delete tr.hidden; } else tr.muted = true; }); return; }
   if (v) { const tr = S.tl.tracks.find(t => t.id === v.dataset.track); if (tr) change(() => { if (tr.hidden) delete tr.hidden; else tr.hidden = true; }); return; }
-  if (h && h.dataset.track) { S.selTrack = h.dataset.track; S.sel = null; buildTimeline(); showSel(); if (S.pane !== 'sel') showPane('sel'); }
+  if (h && h.dataset.track) { S.selTrack = h.dataset.track; S.sel = null; S.multi = new Set(); markSel(); showSel(); if (S.pane !== 'sel') showPane('sel'); }
 });
 // トラックの空いたところをダブルクリック：そのトラックに新しいクリップ（TTS・字幕。media.js）
 $('lanes').addEventListener('dblclick', e => {
@@ -1236,7 +1296,7 @@ const maxPps = () => Math.max(MAX_PPS, fitPps());
 function zoomRange() { const z = $('zoom'); z.min = Math.log(fitPps()).toFixed(3); z.max = Math.log(maxPps()).toFixed(3); z.value = Math.log(S.pps); z.disabled = maxPps() - fitPps() < 1e-6; }
 function setZoom(pps, e) {
   const wr = $('lanesWrap'); const ax = e ? e.clientX - wr.getBoundingClientRect().left : wr.clientWidth / 2; const tAt = (wr.scrollLeft + ax) / S.pps;
-  S.pps = Math.max(fitPps(), Math.min(maxPps(), pps)); zoomRange(); buildTimeline(); wr.scrollLeft = tAt * S.pps - ax;
+  S.pps = Math.max(fitPps(), Math.min(maxPps(), pps)); zoomRange(); relayoutTimeline(); wr.scrollLeft = tAt * S.pps - ax;
 }
 function zoomFit() { setZoom(fitPps()); $('lanesWrap').scrollLeft = 0; }
 $('zoom').addEventListener('input', e => setZoom(Math.exp(+e.target.value)));
@@ -1260,8 +1320,7 @@ function refreshSizeBtn() {
   if (!S.tl) return;
   const W = S.tl.width || 1920, H = S.tl.height || 1080, cur = SIZES.find(s => s[0] === W && s[1] === H);
   $('sizeBtn').innerHTML = `${MITTLER_ICON('ratio')} ${esc(cur ? cur[2] : `${W}×${H}`)}`;
-  $('sizeMenu').innerHTML = SIZES.map(([w, h, n, ic]) => `<button data-size="${w}x${h}" class="${w === W && h === H ? 'on' : ''}">${MITTLER_ICON(ic)} ${$t('size.item', { name: n, w, h })}</button>`).join('')
-    + `<div class="tdim">${$t('size.note')}</div>`;
+  $('sizeMenu').innerHTML = SIZES.map(([w, h, n, ic]) => `<button data-size="${w}x${h}" class="${w === W && h === H ? 'on' : ''}" title="${esc($t('size.note'))}">${MITTLER_ICON(ic)} ${$t('size.item', { name: n, w, h })}</button>`).join('');
 }
 $('sizeBtn').addEventListener('click', e => { e.stopPropagation(); refreshSizeBtn(); $('sizeMenu').hidden = !$('sizeMenu').hidden; });
 $('sizeMenu').addEventListener('click', e => {
@@ -1391,6 +1450,7 @@ function listen() {
     if (kinds.includes('characters')) { await loadChars(); buildTimeline(); showSelSafe(); }
     // 絵・動画のファイルが変わった（同じ名前で上書きも）：URL の印を変えて、サムネ・テイクの絵（plan.js）・プレビューを読み直す
     if (kinds.includes('media')) { S.assetVer++; buildTimeline(); redraw = true; S.ver++; const pv = $('proxy'); if (!S.playing && pv.src && pv.error) reloadProxy('ファイルが変わった'); }  // 読めなかった再生用の動画は、ファイルが変わったら読み直す
+    if ((kinds.includes('asset') || kinds.includes('media')) && window.MITTLER_AUDIO && MITTLER_AUDIO.invalidate) MITTLER_AUDIO.invalidate();
     if (window.MITTLER_ON_CHANGE) window.MITTLER_ON_CHANGE(kinds);
     if (redraw) invalidateExact();
   });

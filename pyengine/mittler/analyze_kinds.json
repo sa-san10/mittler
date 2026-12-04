@@ -7,12 +7,12 @@
   "image": ["pose", "mask", "cutout"]
  },
  "labels": {
-  "beats": "{icon:drum} 拍を取る（librosa）",
+  "beats": "{icon:drum} ビート検出（librosa）",
   "transcribe": "{icon:sticky-note} 文字起こし（whisper large-v3）",
-  "stems": "{icon:mic} ボーカルと伴奏に分ける（demucs）",
-  "pose": "{icon:person-standing} 人のポーズ（YOLO11）",
-  "mask": "{icon:user} 人のマスク（YOLO11）",
-  "cutout": "{icon:scissors} 人の切り抜き（rembg）"
+  "stems": "{icon:mic} ボーカル・伴奏分離（demucs）",
+  "pose": "{icon:person-standing} ポーズ推定（YOLO11）",
+  "mask": "{icon:user} 人物マスク（YOLO11）",
+  "cutout": "{icon:scissors} 背景切り抜き（rembg）"
  },
  "labels_en": {
   "beats": "{icon:drum} Detect beats (librosa)",

@@ -9,6 +9,7 @@ dialogue-video（紙芝居・掛け合い動画）の render_dialogue.write_ass 
   どちらも `setpts=PTS+<コマ番号>,ass=…,setpts=PTS-STARTPTS`（そのコマの時刻で libass が描く）。ffmpeg は root を作業フォルダにして動かす。
 - PlayResX・PlayResY はタイムラインの大きさ（eng.W0・eng.H0）。マスター書き出しで s 倍のキャンバス（機能追加案03 v2）でも、libass が字の大きさ・余白を s 倍にして描く。
 """
+import collections
 import hashlib
 import subprocess
 
@@ -115,6 +116,12 @@ def ensure(eng):
     p = d / f'sub_{h}.ass'
     if not p.exists():
         p.write_text(text, encoding='utf-8')  # 元の write_ass と同じ書き方（Windows では改行が CRLF）
+        try:  # 古い ASS ファイルが増え続けないよう最新 20 件を残して自動掃除
+            old = sorted(d.glob('sub_*.ass'), key=lambda q: q.stat().st_mtime, reverse=True)
+            for q in old[20:]:
+                q.unlink(missing_ok=True)
+        except OSError:
+            pass
     out = (eng.root, f'work/ass/{p.name}', fontsdir)
     eng.cache['ass_file'] = (h, out)
     return out
@@ -128,17 +135,76 @@ def vf(eng, n0, step=1):
     return f'setpts=PTS+{off},ass={rel}:fontsdir={fontsdir},setpts=PTS-STARTPTS'
 
 
-def burn(eng, f, n):
-    """1コマ（uint8, H×W×3、コマ番号 n）に字幕を焼く。そのコマにかかる字幕が無ければそのまま"""
-    t = n / eng.fps
-    if not any(c['start'] - 0.02 <= t < c['start'] + c['dur'] + 0.02 for c in eng.ass_clips):
+def _active_key(eng, t):
+    """時刻 t（libass と同じ 1/100 秒単位）で表示中の字幕クリップ番号のタプル"""
+    ticks = int(t * 100.0 + 1e-6)
+    return tuple(
+        i for i, c in enumerate(eng.ass_clips)
+        if c.get('text') and round(float(c['start']) * 100) <= ticks < round((float(c['start']) + float(c['dur'])) * 100)
+    )
+
+
+def _render_rgba_roi(eng, n):
+    """時刻 n/fps の字幕だけを透過 RGBA で 1 回レンダリングし、非ゼロ領域 (x0, y0, x1, y1, roi_rgba) にトリムして返す"""
+    import numpy as np
+    cwd, rel, fontsdir = ensure(eng)
+    cmd = ['ffmpeg', '-v', 'error', '-f', 'lavfi',
+           '-i', f'color=c=black@0.0:s={eng.W}x{eng.H}:r={eng.fps}:d=0.2,format=rgba',
+           '-frames:v', '1',
+           '-vf', f'setpts=PTS+{int(n)},ass={rel}:fontsdir={fontsdir}:alpha=1,setpts=PTS-STARTPTS',
+           '-f', 'rawvideo', '-pix_fmt', 'rgba', '-']
+    r = subprocess.run(cmd, capture_output=True, cwd=str(cwd))
+    need = eng.W * eng.H * 4
+    if r.returncode or len(r.stdout) != need:
+        return None
+    ov = np.frombuffer(r.stdout, np.uint8).reshape(eng.H, eng.W, 4)
+    ys, xs = np.nonzero(ov[..., 3])
+    if not len(ys):
+        return ()  # 透明のみ（描画不要）
+    y0, y1 = int(ys.min()), int(ys.max()) + 1
+    x0, x1 = int(xs.min()), int(xs.max()) + 1
+    return (x0, y0, x1, y1, ov[y0:y1, x0:x1].copy())
+
+
+def _composite_roi(f, roi_entry):
+    import numpy as np
+    if not roi_entry:
         return f
-    cwd, _, _ = ensure(eng)
+    x0, y0, x1, y1, rgba = roi_entry
+    out = f.copy()
+    sub = out[y0:y1, x0:x1].astype(np.uint16)
+    a = rgba[..., 3:4].astype(np.uint16)
+    fg = rgba[..., :3].astype(np.uint16)
+    out[y0:y1, x0:x1] = ((fg * a + sub * (255 - a) + 127) // 255).astype(np.uint8)
+    return out
+
+
+def burn(eng, f, n):
+    """1コマ（uint8, H×W×3、コマ番号 n）に字幕を焼く。同一字幕組み合わせは透過 RGBA ROI をキャッシュして高速合成"""
+    t = n / eng.fps
+    active = _active_key(eng, t)
+    if not active:
+        return f
+    cwd, rel, _ = ensure(eng)
+    ass_h = eng.cache['ass_file'][0]
+    cache = eng.cache.setdefault('ass_rgba', collections.OrderedDict())
+    ck = (ass_h, eng.W, eng.H, active)
+    roi = cache.get(ck)
+    if roi is not None:
+        cache.move_to_end(ck)
+        return _composite_roi(f, roi)
+    roi = _render_rgba_roi(eng, n)
+    if roi is not None:
+        cache[ck] = roi
+        while len(cache) > 64:
+            cache.popitem(last=False)
+        return _composite_roi(f, roi)
+    # フォールバック（alpha=1 非対応ビルド向け）
     cmd = ['ffmpeg', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{eng.W}x{eng.H}', '-r', str(eng.fps), '-i', '-',
            '-vf', vf(eng, n), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']
     r = subprocess.run(cmd, input=f.tobytes(), capture_output=True, cwd=str(cwd))
     if r.returncode or len(r.stdout) != f.size:
-        from .i18n import t  # 失敗の文の頭の言葉（環境変数 MITTLER_LANG）。描く絵には関わらない
-        raise RuntimeError(t('py.ass.fail', err=r.stderr.decode('utf-8', 'replace')[-800:]))
+        from .i18n import t as tr  # 失敗の文の頭の言葉（環境変数 MITTLER_LANG）。描く絵には関わらない
+        raise RuntimeError(tr('py.ass.fail', err=r.stderr.decode('utf-8', 'replace')[-800:]))
     import numpy as np
     return np.frombuffer(r.stdout, np.uint8).reshape(f.shape).copy()

@@ -10,8 +10,11 @@
 settings.audio.mixer = "numpy"（2026-10-21）：ffmpeg の amix ではなく、作者の紙芝居の作品の build.py と同じ numpy の計算で混ぜる（mix_numpy。numpy が要る）。
 """
 import argparse
+import hashlib
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -57,15 +60,37 @@ def clip_inputs(tl, root):
     return out
 
 
+def _input_seek_args(it):
+    """入力側シーク引数：長い BGM 等を頭から全デコードせず必要区間だけ読む（圧縮音声は 0.5s 余裕を持って正確に atrim）"""
+    p = str(it['file'])
+    inp, dur = it['inp'], it['dur']
+    if p.lower().endswith('.wav'):
+        args = []
+        if inp > 0:
+            args += ['-ss', f'{inp:.6f}']
+        if dur > 0:
+            args += ['-t', f'{dur + 0.05:.6f}']
+        return args, 0.0
+    pre = max(0.0, inp - 0.5) if inp > 0.5 else 0.0
+    rem = inp - pre
+    args = []
+    if pre > 0:
+        args += ['-ss', f'{pre:.6f}']
+    if dur > 0:
+        args += ['-t', f'{rem + dur + 0.5:.6f}']
+    return args, rem
+
+
 def build_cmd(items, t0, t1, out, codec, script=None, script_opt='-/filter_complex'):
     """混ぜる ffmpeg のコマンド。script（ファイルのパス）があれば、フィルタをそのファイルに書いて script_opt で渡す（引数が長くなりすぎるとき。_ffmpeg_mix）"""
     cmd = ['ffmpeg', '-v', 'error', '-y']
     fl = []
     labels = []
     for i, it in enumerate(items):
-        cmd += ['-i', it['file']]
+        in_args, rem = _input_seek_args(it)
+        cmd += in_args + ['-i', it['file']]
         f = [f'aformat=sample_fmts=fltp:sample_rates={SR}:channel_layouts=stereo',
-             f"atrim=start={it['inp']:.6f}:duration={it['dur']:.6f}", 'asetpts=PTS-STARTPTS']
+             f"atrim=start={rem:.6f}:duration={it['dur']:.6f}", 'asetpts=PTS-STARTPTS']
         if it['ramp']:  # 音量を始めの dB から終わりの dB へ（norm はそのまま足す）
             a, b = float(it['ramp'][0]) + it['norm'], float(it['ramp'][1]) + it['norm']
             f.append(f"volume='pow(10,({a}+({b}-{a})*t/{max(it['dur'], 1e-6):.6f})/20)':eval=frame")
@@ -136,17 +161,18 @@ def _ffmpeg_mix(items, t0, t1, out, codec, td, tag='a'):
     return err
 
 
-def _mix_raw(items, t0, t1, raw, td):
-    """items を混ぜて raw（pcm_f32le）に書く。引数に入りきらない数のクリップは、入るだけの組に分けて下混ぜ（区間の長さの f32 の WAV）してから、
+def _mix_raw(items, t0, t1, raw, td, codec='pcm_f32le'):
+    """items を混ぜて raw に書く。引数に入りきらない数のクリップは、入るだけの組に分けて下混ぜ（区間の長さの f32 の WAV）してから、
     その下混ぜを混ぜる。組に分けるのは、前は落ちていた数のときだけ（分けないときの音は今までと同じ）。"""
-    err = _ffmpeg_mix(items, t0, t1, raw, 'pcm_f32le', td)
+    err = _ffmpeg_mix(items, t0, t1, raw, codec, td)
     if err is None:
         return
     if err != 'too long':
         raise SystemExit(t('py.mix.fail', err=err))
     groups, cur, n = [], [], 0
-    for it in items:  # -i <ファイル> の分だけで長さが決まる（フィルタはファイルで渡す）。余裕を見て MAXCMD の 8 割まで
-        k = _cmdlen(['-i', it['file']]) + 1
+    for it in items:  # -i <ファイル>（と入力シーク引数）の分だけで長さが決まる（フィルタはファイルで渡す）。余裕を見て MAXCMD の 8 割まで
+        in_args, _ = _input_seek_args(it)
+        k = _cmdlen(in_args + ['-i', it['file']]) + 1
         if cur and n + k > MAXCMD * 0.8:
             groups.append(cur)
             cur, n = [], 0
@@ -160,7 +186,7 @@ def _mix_raw(items, t0, t1, raw, td):
         if err is not None:
             raise SystemExit(t('py.mix.fail', err=err))
         parts.append(dict(file=str(part), start=t0, inp=0.0, dur=t1 - t0, db=0.0, fi=0.0, fo=0.0, ramp=None, norm=0.0, fic='tri', foc='tri'))
-    err = _ffmpeg_mix(parts, t0, t1, raw, 'pcm_f32le', td, 'all')
+    err = _ffmpeg_mix(parts, t0, t1, raw, codec, td, 'all')
     if err is not None:
         raise SystemExit(t('py.mix.fail', err=err))
 
@@ -183,14 +209,20 @@ def mix_numpy(tl, root, out, t0, t1):
     フェードの形（fade_*_curve）は直線だけ（元と同じ）。"""
     import numpy as np
     dur = float(tl['duration'])
-    n = int(round(dur * SR))
+    pk = (tl.get('settings', {}).get('audio') or {}).get('peak', 0.97)
+    # peak 制限が無い部分書き出しは対象区間 [t0, t1] 分だけバッファ確保＆範囲外クリップをスキップ
+    scoped = pk is None and (t0 > 0.0 or t1 < dur)
+    base_s = int(round(t0 * SR)) if scoped else 0
+    n = max(0, int(round((t1 - t0) * SR))) if scoped else int(round(dur * SR))
     mixbuf = np.zeros((n, 2), np.float32)
-    cache, used = {}, 0
+    cache, peak_cache, used = {}, {}, 0
     for tr in tl.get('tracks', []):
         if tr.get('kind') not in ('tts', 'audio') or tr.get('muted') or tr.get('hidden'):
             continue
         for c in tr.get('clips', []):
             if c.get('disabled'):
+                continue
+            if scoped and (float(c['start']) >= t1 or float(c['start']) + float(c['dur']) <= t0):
                 continue
             if c.get('type') == 'tts':
                 tk = next((k for k in c.get('takes', []) if k['id'] == c.get('activeTake')), None)
@@ -201,13 +233,16 @@ def mix_numpy(tl, root, out, t0, t1):
                 continue
             if src not in cache:
                 cache[src] = _decode(root / src)
-            a = cache[src].copy()
-            if c.get('norm_peak'):
-                a /= max(1e-6, float(np.abs(a).max()))
+            full = cache[src]
             i0 = int(round(float(c.get('in', 0.0)) * SR))
-            if i0:
-                a = a[i0:]
-            a = a[:int(round(float(c['dur']) * SR))]
+            i1 = i0 + int(round(float(c['dur']) * SR))
+            a = full[i0:i1].copy()  # 全体コピーではなく必要区間だけ切り出してからコピー
+            if c.get('norm_peak'):
+                mp = peak_cache.get(src)
+                if mp is None:
+                    mp = max(1e-6, float(np.abs(full).max()))
+                    peak_cache[src] = mp
+                a /= mp
             L = len(a)
             db = float(c.get('gain', 0.0)) + float(tr.get('gain', 0.0)) + (float(c['norm']) if isinstance(c.get('norm'), (int, float)) else 0.0)
             fi, fo, ramp = float(c.get('fade_in', 0.0)), float(c.get('fade_out', 0.0)), c.get('ramp')
@@ -223,20 +258,19 @@ def mix_numpy(tl, root, out, t0, t1):
                 a = a * env[:, None] * 10 ** (db / 20)
             elif db:
                 a = a * 10 ** (db / 20)
-            s = int(round(float(c['start']) * SR))
+            s = int(round(float(c['start']) * SR)) - base_s
             if s < 0:
                 a, s = a[-s:], 0
             e = min(n, s + len(a))
             if e > s:
                 mixbuf[s:e] += a[:e - s]
                 used += 1
-    pk = (tl.get('settings', {}).get('audio') or {}).get('peak', 0.97)
     peak = float(np.abs(mixbuf).max()) if n else 0.0
     gain = 1.0
     if pk is not None and peak > float(pk):
         gain = float(pk) / peak
         mixbuf *= gain
-    a0, a1 = int(round(t0 * SR)), min(n, int(round(t1 * SR)))
+    a0, a1 = (0, n) if scoped else (int(round(t0 * SR)), min(n, int(round(t1 * SR))))
     pcm = (np.clip(mixbuf[a0:a1], -1, 1) * 32767).astype('<i2')
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -249,32 +283,108 @@ def mix_numpy(tl, root, out, t0, t1):
     return {'mixer': 'numpy', 'clips': used, 'peak': round(peak, 4), 'gain': round(gain, 4), 'out': str(out), 'duration': round(t1 - t0, 3)}
 
 
-def mix(timeline, out, t0=0.0, t1=None):
+def _audio_cache_key(tl, root, t0, t1, mixer, pk):
+    """音声ミックスのキャッシュ鍵：音声トラックのクリップ内容・各ファイルの mtime/size・区間・設定から算出"""
+    entries = []
+    for tr in tl.get('tracks', []):
+        if tr.get('kind') not in ('tts', 'audio') or tr.get('muted') or tr.get('hidden'):
+            continue
+        for c in tr.get('clips', []):
+            if c.get('disabled'):
+                continue
+            if c.get('type') == 'tts':
+                tk = next((k for k in c.get('takes', []) if k['id'] == c.get('activeTake')), None)
+                src = tk['src'] if tk else None
+            else:
+                src = c.get('src')
+            if not src:
+                continue
+            p = root / src
+            try:
+                st = os.stat(p)
+                fst = [st.st_mtime_ns, st.st_size]
+            except OSError:
+                fst = None
+            entries.append([tr.get('gain', 0.0), c, fst])
+    payload = {'v': 1, 'mixer': mixer, 'pk': pk, 't0': round(float(t0), 6), 't1': round(float(t1), 6), 'dur': tl.get('duration'), 'e': entries}
+    return hashlib.sha1(json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode('utf-8')).hexdigest()[:24]
+
+
+def _trim_audio_cache(cdir, keep=16):
+    try:
+        fs = sorted([p for p in cdir.glob('*.wav') if p.is_file()], key=lambda p: p.stat().st_mtime, reverse=True)
+        for p in fs[keep:]:
+            p.unlink(missing_ok=True)
+            p.with_suffix('.json').unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def mix(timeline, out, t0=0.0, t1=None, use_cache=False):
     tlf = Path(timeline).resolve()
     tl = json.loads(tlf.read_text(encoding='utf-8'))
     root = (tlf.parent / tl.get('root', '.')).resolve()
     t1 = tl['duration'] if t1 is None else t1
-    if (tl.get('settings', {}).get('audio') or {}).get('mixer') == 'numpy':
-        return mix_numpy(tl, root, out, t0, t1)
-    items = [it for it in clip_inputs(tl, root) if it['start'] < t1 and it['start'] + it['dur'] > t0]
+    acfg = tl.get('settings', {}).get('audio') or {}
+    mixer = acfg.get('mixer') or 'ffmpeg'
+    pk = acfg.get('peak', 0.97)
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    pk = (tl.get('settings', {}).get('audio') or {}).get('peak', 0.97)
-    peak_lim = float(pk) if pk is not None else None  # null なら頭打ちしない（曲をそのまま使う作品）
-    with tempfile.TemporaryDirectory(prefix='mittlermix_') as td:
-        raw = Path(td) / 'raw.wav'
-        _mix_raw(items, t0, t1, raw, td)
-        # ピーク（小数のまま。1.0 をこえていても測れる astats で。volumedetect は 0 dB で頭打ち）
-        vd = subprocess.run(['ffmpeg', '-v', 'info', '-i', str(raw), '-af', 'astats=measure_perchannel=none:measure_overall=Peak_level', '-f', 'null', '-'],
-                            capture_output=True, text=True, encoding='utf-8', errors='replace').stderr
-        m = re.findall(r'Peak level dB:\s*(-?[\d.]+|-inf)', vd)
-        peak = 10 ** (float(m[-1]) / 20) if m and m[-1] != '-inf' else 0.0
-        gain = peak_lim / peak if (peak_lim is not None and peak > peak_lim) else 1.0
-        r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(raw), '-af', f'volume={gain:.6f}', '-c:a', 'pcm_s16le', str(out)],
-                           capture_output=True, text=True, encoding='utf-8', errors='replace')
-        if r.returncode:
-            raise SystemExit(t('py.mix.writeFail', err=r.stderr[-1500:]))
-    return {'clips': len(items), 'peak': round(peak, 4), 'gain': round(gain, 4), 'out': str(out), 'duration': round(t1 - t0, 3)}
+    cwav = cmeta = None
+    if use_cache:
+        try:
+            from .names import cache_root
+            cdir = cache_root(tlf.parent) / 'cache' / 'audio'
+            ck = _audio_cache_key(tl, root, t0, t1, mixer, pk)
+            cwav, cmeta = cdir / f'{ck}.wav', cdir / f'{ck}.json'
+            if cwav.is_file() and cmeta.is_file():
+                shutil.copyfile(cwav, out)
+                try:
+                    os.utime(cwav)
+                except OSError:
+                    pass
+                info = json.loads(cmeta.read_text(encoding='utf-8'))
+                info['out'] = str(out)
+                info['cached'] = True
+                return info
+        except Exception:
+            cwav = cmeta = None
+    if mixer == 'numpy':
+        res = mix_numpy(tl, root, out, t0, t1)
+    else:
+        items = [it for it in clip_inputs(tl, root) if it['start'] < t1 and it['start'] + it['dur'] > t0]
+        peak_lim = float(pk) if pk is not None else None  # null なら頭打ちしない（曲をそのまま使う作品）
+        with tempfile.TemporaryDirectory(prefix='mittlermix_') as td:
+            if peak_lim is None:
+                # peak 制限なし：中間 f32le WAV や astats パスを省き 1 パスで pcm_s16le へ直接書き出し
+                _mix_raw(items, t0, t1, out, td, codec='pcm_s16le')
+                peak, gain = 0.0, 1.0
+            else:
+                raw = Path(td) / 'raw.wav'
+                _mix_raw(items, t0, t1, raw, td)
+                # ピーク（小数のまま。1.0 をこえていても測れる astats で。volumedetect は 0 dB で頭打ち）
+                vd = subprocess.run(['ffmpeg', '-v', 'info', '-i', str(raw), '-af', 'astats=measure_perchannel=none:measure_overall=Peak_level', '-f', 'null', '-'],
+                                    capture_output=True, text=True, encoding='utf-8', errors='replace').stderr
+                m = re.findall(r'Peak level dB:\s*(-?[\d.]+|-inf)', vd)
+                peak = 10 ** (float(m[-1]) / 20) if m and m[-1] != '-inf' else 0.0
+                gain = peak_lim / peak if peak > peak_lim else 1.0
+                af = ['-af', f'volume={gain:.6f}'] if abs(gain - 1.0) > 1e-6 else []
+                r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(raw)] + af + ['-c:a', 'pcm_s16le', str(out)],
+                                   capture_output=True, text=True, encoding='utf-8', errors='replace')
+                if r.returncode:
+                    raise SystemExit(t('py.mix.writeFail', err=r.stderr[-1500:]))
+        res = {'clips': len(items), 'peak': round(peak, 4), 'gain': round(gain, 4), 'out': str(out), 'duration': round(t1 - t0, 3)}
+    if cwav is not None and out.is_file():
+        try:
+            cwav.parent.mkdir(parents=True, exist_ok=True)
+            tmpw = cwav.with_name(f'{cwav.name}.{os.getpid()}.part')
+            shutil.copyfile(out, tmpw)
+            os.replace(tmpw, cwav)
+            cmeta.write_text(json.dumps(res, ensure_ascii=False), encoding='utf-8')
+            _trim_audio_cache(cwav.parent)
+        except OSError:
+            pass
+    return res
 
 
 if __name__ == '__main__':

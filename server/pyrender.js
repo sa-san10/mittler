@@ -143,9 +143,10 @@ function start(opts) {
 
   const ready = ensure().then(() => { launch(); return true; }, e => { setErr(e); log(st.error); return false; });
 
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 8 });
   function get(pth, timeout) {
     return new Promise((ok, ng) => {
-      const req = http.get({ host: '127.0.0.1', port: st.port, path: pth, timeout }, res => {
+      const req = http.get({ host: '127.0.0.1', port: st.port, path: pth, timeout, agent }, res => {
         const bufs = []; let done = false; res.on('data', b => bufs.push(b));
         res.on('end', () => { done = true; ok({ status: res.statusCode, headers: res.headers, body: Buffer.concat(bufs) }); });
         // 返事の途中で描画サーバーが落ちた：終わらせる（前は end が来ないまま待ち続け、プレビューの「描いている 1 枚」がふさがったままになった。2026-11-12）
@@ -193,7 +194,7 @@ function start(opts) {
     close() {
       st.closing = true; log(`止める：ready=${st.ready} proc=${!!st.proc}`);
       process.removeListener('exit', onExit);
-      const kill = () => { if (st.proc) st.proc.kill(); };
+      const kill = () => { try { agent.destroy(); } catch (e) { } if (st.proc) st.proc.kill(); };
       if (!st.ready) {  // 起動の途中：起動しきるのを少し待って /quit を送る（間に合わなければプロセスだけ止める。描画サーバーは 30 分使われないと自分で止まる）
         if (!st.proc) return;
         const t0 = Date.now();

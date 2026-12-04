@@ -29,30 +29,58 @@ const { execFile } = require('child_process');
 // 映像クリップのスタートフレーム（タイムラインに出す小さな絵）。ffmpeg で1コマ切り出して <プロジェクト>/.mittler/thumbs/ にためる（.mittler＝作品の状態フォルダ。古い作品は .claude-cut。names.js）。
 // 同時に動かす ffmpeg は4本まで。
 const THUMB_H = 96;
-let thumbRunning = 0; const thumbQueue = [];
-function thumbJob(fn) { return new Promise((ok, ng) => { thumbQueue.push({ fn, ok, ng }); pumpThumbs(); }); }
-function pumpThumbs() {
-  while (thumbRunning < 4 && thumbQueue.length) {
-    const j = thumbQueue.shift(); thumbRunning++;
-    j.fn().then(j.ok, j.ng).finally(() => { thumbRunning--; pumpThumbs(); });
-  }
+function makeQueue(maxConc) {
+  let running = 0; const q = [];
+  const pump = () => {
+    while (running < maxConc && q.length) {
+      const j = q.shift(); running++;
+      j.fn().then(j.ok, j.ng).finally(() => { running--; pump(); });
+    }
+  };
+  return fn => new Promise((ok, ng) => { q.push({ fn, ok, ng }); pump(); });
 }
+const thumbJob = makeQueue(4);
+const probeJob = makeQueue(3);  // アセット一覧の ffprobe をサムネ・波形（thumbJob）と分離して枠を奪い合わないようにする
 const run = (cmd, args) => new Promise((ok, ng) => execFile(cmd, args, { timeout: 60000, windowsHide: true }, (e, out) => e ? ng(e) : ok(String(out))));
 async function probeDur(file) { return parseFloat(await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file])) || 0; }
 const IGNORE = new Set(['.git', 'work', 'output', ...NAMES.STATE_DIRS, 'node_modules']);
 const MEDIA_EXT = /\.(png|jpe?g|webp|gif|bmp|mp4|mov|mkv|webm|avi)$/i;  // 変わったら 'media' も知らせる（編集画面が絵を読み直す）
 // GET でも副作用があるもの（描画サーバーを起動する・ffmpeg／ffprobe を動かす・ファイルを書く）：トークンが要る（X-Mittler-Token か ?token=。古い名前の X-CC-Token も受ける：names.js の tokenOf）
-const TOKEN_GET = new Set(['/api/status', '/api/thumb', '/api/takethumb', '/api/cachemap', '/api/cframe', '/api/wave', '/api/frame', '/api/effects', '/api/effects_lib', '/api/assets', '/api/new_project']);
+const TOKEN_GET = new Set(['/api/status', '/api/thumb', '/api/takethumb', '/api/imgthumb', '/api/cachemap', '/api/cframe', '/api/wave', '/api/frame', '/api/effects', '/api/effects_lib', '/api/assets', '/api/new_project']);
 let lastNewProject = '';  // 🆕 編集画面の「新規」で直前に作った作品のフォルダ（/api/new_project/reveal が開けるのはここだけ）
 // /project/ で配らないフォルダ：.git と状態フォルダ .mittler・.claude-cut（server.json のトークン・state.json など。古い名前のほうも配らない）。書き込みの記録（annotations）は /api/annotation から
 const HIDDEN_DIRS = new Set(['.git', ...NAMES.STATE_DIRS]);
 // Windows は大文字小文字・名前の終わりの . と空白・短い名前（8.3）でも同じ場所を指すので、名前を正規化して比べ、実在すれば本当の場所（realpath）でも比べる
+const _realBaseCache = new Map();
+function _realBase(base) {
+  let rb = _realBaseCache.get(base);
+  if (rb === undefined) {
+    try { rb = fs.realpathSync.native(base); } catch (e) { rb = null; }
+    if (rb !== null) _realBaseCache.set(base, rb);
+  }
+  return rb;
+}
+function _isHiddenRel(base, f) {
+  const r = path.relative(base, f);
+  if (!r || r.startsWith('..') || path.isAbsolute(r)) return false;
+  for (const s of r.split(/[\\/]/)) {
+    if (HIDDEN_DIRS.has(s.split(':')[0].toLowerCase().replace(/[. ]+$/, ''))) return true;  // ':' の後ろ（NTFS の代替データストリーム）も外して比べる
+  }
+  return false;
+}
 function hiddenIn(base, f) {
-  const segs = (b, x) => { const r = path.relative(b, x); return r && !r.startsWith('..') && !path.isAbsolute(r) ? r.split(/[\\/]/) : []; };
-  const bad = s => HIDDEN_DIRS.has(s.split(':')[0].toLowerCase().replace(/[. ]+$/, ''));  // ':' の後ろ（NTFS の代替データストリーム）も外して比べる
-  if (segs(base, f).some(bad)) return true;
-  let rb, rf; try { rb = fs.realpathSync.native(base); rf = fs.realpathSync.native(f); } catch (e) { return false; }
-  return segs(rb, rf).some(bad);
+  if (_isHiddenRel(base, f)) return true;
+  const rb = _realBase(base);
+  if (!rb) return false;
+  let rf; try { rf = fs.realpathSync.native(f); } catch (e) { return false; }
+  return _isHiddenRel(rb, rf);
+}
+async function hiddenInAsync(base, f) {
+  if (_isHiddenRel(base, f)) return true;
+  const rb = _realBase(base);
+  if (!rb) return false;
+  let rf; try { rf = await fs.promises.realpath(f); } catch (e) { return false; }
+  return _isHiddenRel(rb, rf);
 }
 
 // base の中だけを返す（.. や絶対パスで外に出さない）
@@ -61,12 +89,14 @@ function inside(base, rel) {
   return p === base || p.startsWith(base + path.sep) ? p : null;
 }
 
-// 静止ファイル。音声・動画のシークのため Range（206）に対応する
+// 静止ファイル。音声・動画のシークのため Range（206）と ETag/304 に対応する
 function sendFile(req, res, file, cache) {
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404); res.end('not found'); return; }
     const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
-    const head = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': cache || 'no-store' };
+    const etag = `W/"${st.size.toString(36)}-${Math.trunc(st.mtimeMs).toString(36)}"`;
+    const cc = cache || 'private, no-cache';
+    const head = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': cc, ETag: etag, 'Last-Modified': st.mtime.toUTCString() };
     const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
     if (m && (m[1] || m[2])) {
       // 終わりが開いた要求（bytes=N-）は 2MB で区切る。音声・動画が接続を握りっぱなしにすると、
@@ -77,6 +107,10 @@ function sendFile(req, res, file, cache) {
       res.writeHead(206, Object.assign(head, { 'Content-Range': `bytes ${a}-${b}/${st.size}`, 'Content-Length': b - a + 1 }));
       if (req.method === 'HEAD') return res.end();
       pipeFile(fs.createReadStream(file, { start: a, end: b }), res); return;
+    }
+    if ((req.method === 'GET' || req.method === 'HEAD') && req.headers['if-none-match'] === etag) {
+      res.writeHead(304, { 'Cache-Control': cc, ETag: etag, 'Last-Modified': st.mtime.toUTCString() });
+      return res.end();
     }
     res.writeHead(200, Object.assign(head, { 'Content-Length': st.size }));
     if (req.method === 'HEAD') return res.end();
@@ -174,35 +208,68 @@ function start(opts) {
     const hard = () => { if (pr.exitCode === null) killDescendants(pr.pid); };
     try { require('child_process').spawn('taskkill', ['/T', '/F', '/PID', String(pr.pid)], { windowsHide: true, stdio: 'ignore' }).on('error', hard).on('exit', code => { if (code !== 0) hard(); }); } catch (e) { hard(); }
   }
-  // アセットの一覧（素材の根 root の assets/。無ければ root ごと）。音・動画の長さは ffprobe で測ってためる
+  // アセットの一覧（素材の根 root の assets/。無ければ root ごと）。音・動画の長さは ffprobe で測って .mittler/dur_cache.json へ永続キャッシュ
   const durCache = new Map();
+  let durLoaded = false, durSaveTimer = null;
+  const durCacheFile = () => path.join(stateDir(), 'dur_cache.json');
+  function loadDurCache() {
+    if (durLoaded) return;
+    durLoaded = true;
+    try {
+      const o = JSON.parse(fs.readFileSync(durCacheFile(), 'utf8'));
+      if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) if (typeof v === 'number' && v > 0) durCache.set(k, v);
+    } catch (e) { }
+  }
+  function scheduleDurSave() {
+    if (durSaveTimer) return;
+    durSaveTimer = setTimeout(() => {
+      durSaveTimer = null;
+      try {
+        while (durCache.size > 5000) durCache.delete(durCache.keys().next().value);
+        fs.mkdirSync(stateDir(), { recursive: true });
+        ATOMIC.write(durCacheFile(), JSON.stringify(Object.fromEntries(durCache)));
+      } catch (e) { }
+    }, 1000);
+    if (durSaveTimer.unref) durSaveTimer.unref();
+  }
   async function listAssets() {
+    loadDurCache();
     const tl = readTimeline(); const root = path.resolve(project, tl.root || '.');
     const top = fs.existsSync(path.join(root, 'assets')) ? path.join(root, 'assets') : root;
     const out = { images: [], videos: [], audio: [], bgm: [], voice: [], fonts: [], effects: [] };
-    const walk = (d, depth) => {
+    const mtimes = new Map();
+    const walk = async (d, depth) => {
       if (depth > 6) return;
-      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      let ents; try { ents = await fs.promises.readdir(d, { withFileTypes: true }); } catch (e) { return; }
+      for (const e of ents) {
         if (e.name.startsWith('.') || e.name === '__pycache__' || e.name === 'rejected') continue;
         if (/\.(raw|tmp)\.wav$/i.test(e.name)) continue;  // セリフの速さを変える前の音（tools/tts_gen.py の raw_of）・作りかけ：素材の窓に出さない
         const f = path.join(d, e.name);
-        if (e.isDirectory()) { walk(f, depth + 1); continue; }
+        if (e.isDirectory()) { await walk(f, depth + 1); continue; }
+        let st; try { st = await fs.promises.stat(f); } catch (er) { continue; }
         const ext = path.extname(e.name).toLowerCase(), rel = path.relative(root, f).split(path.sep).join('/');
-        const it = { path: rel, name: e.name, bytes: fs.statSync(f).size };
+        const it = { path: rel, name: e.name, bytes: st.size };
+        mtimes.set(it, Math.trunc(st.mtimeMs));
         if (['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) out.images.push(it);
         else if (['.mp4', '.mov', '.webm', '.mkv'].includes(ext)) out.videos.push(it);
         else if (['.wav', '.mp3', '.m4a', '.ogg', '.flac'].includes(ext)) (/(^|\/)(bgm|music)\//.test(rel) ? out.bgm : /(^|\/)voice\//.test(rel) ? out.voice : out.audio).push(it);  // music/：🎵 Suno の曲（assets/music）
         else if (['.ttf', '.otf', '.ttc'].includes(ext)) out.fonts.push(it);
       }
     };
-    walk(top, 0);
+    await walk(top, 0);
     const probes = [...out.videos, ...out.audio, ...out.bgm, ...out.voice].slice(0, 400);
+    let dirtyDur = false;
     await Promise.all(probes.map(async it => {
-      const f = path.join(root, it.path); const k = `${f}|${it.bytes}`;
-      if (!durCache.has(k)) durCache.set(k, await thumbJob(() => probeDur(f)).catch(() => 0));  // 同時に動かす ffprobe は 4 本まで（前は、最初の 1 回で 400 本まで一度に起動した）
-      it.dur = durCache.get(k);
+      const f = path.join(root, it.path); const k = `${f}|${it.bytes}|${mtimes.get(it) || 0}`;
+      let d = durCache.get(k);
+      if (d === undefined) {
+        d = await probeJob(() => probeDur(f)).catch(() => 0);
+        if (d > 0) { durCache.set(k, d); dirtyDur = true; }  // 失敗（0）は恒久キャッシュしない
+      }
+      it.dur = d;
     }));
-    try { out.effects = fs.readdirSync(path.join(project, 'effects')).filter(n => n.endsWith('.py')).map(n => ({ name: n.replace(/\.py$/, ''), path: `effects/${n}` })); } catch (e) { }
+    if (dirtyDur) scheduleDurSave();
+    try { out.effects = (await fs.promises.readdir(path.join(project, 'effects'))).filter(n => n.endsWith('.py')).map(n => ({ name: n.replace(/\.py$/, ''), path: `effects/${n}` })); } catch (e) { }
     return out;
   }
   // 🎬 予定クリップのまわり（参照の読み取り・生成のジョブ）：素材の根・タイムライン・キャラ設定・そのクリップ
@@ -582,10 +649,17 @@ function start(opts) {
         if (i < 0) t = tab[tab.length - 1][1];
       } catch (e) { }
     }
-    if (clip.land && (!Array.isArray(clip.src) || clip.src.length === 1) && !clip.warp && (clip.speed || 1) === 1) {
-      const over = (await probeDur(file)) - clip.dur; if (over > 0.5 / fps) t += over;
-    }
     const st = fs.statSync(file);
+    if (clip.land && (!Array.isArray(clip.src) || clip.src.length === 1) && !clip.warp && (clip.speed || 1) === 1) {
+      loadDurCache();
+      const dk = `${file}|${st.size}|${Math.trunc(st.mtimeMs)}`;
+      let d = durCache.get(dk);
+      if (d === undefined) {
+        d = await probeDur(file).catch(() => 0);
+        if (d > 0) { durCache.set(dk, d); scheduleDurSave(); }
+      }
+      const over = d - clip.dur; if (over > 0.5 / fps) t += over;
+    }
     const key = crypto.createHash('sha1').update(`${file}|${st.size}|${st.mtimeMs}|${t.toFixed(4)}|${THUMB_H}`).digest('hex').slice(0, 16);
     const out = path.join(stateDir(), 'thumbs', key + '.jpg');
     if (!fs.existsSync(out)) await once(out, async () => {
@@ -1122,23 +1196,33 @@ function start(opts) {
   }
   // 動画の音を置く（道具のバーの「動画の音を置く」と同じ：取り出し /api/video_audio と同じ処理 → ops.vaPlace）
   async function extractVideoAudio(rel) {
+    loadDurCache();
     const root = path.resolve(project, readTimeline().root || '.'), file = inside(root, rel);
     if (!file || !fs.existsSync(file)) return { ok: false, error: $t('srv.noVideo') };
-    const has = (await run('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', file])).trim();
-    if (!has) return { ok: true, none: true };
     const st = fs.statSync(file), tag = crypto.createHash('sha1').update(`${rel}|${st.size}|${st.mtimeMs}`).digest('hex').slice(0, 6);
     const name = (path.basename(file).replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_\-]/g, '_').replace(/_+/g, '_').slice(0, 40) || 'video') + '_' + tag + '.wav';
     const outRel = 'assets/video_audio/' + name, out = path.join(root, 'assets', 'video_audio', name);
-    if (!fs.existsSync(out)) await once(out, async () => {
-      if (fs.existsSync(out)) return;
-      fs.mkdirSync(path.dirname(out), { recursive: true });
-      const tmp = out + '.tmp.wav';
-      await new Promise((ok, ng) => track(execFile('ffmpeg', ['-v', 'error', '-y', '-i', file, '-vn', '-map', '0:a:0', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', tmp],
-        { timeout: 600000, windowsHide: true }, e => e ? ng(e) : ok())));
-      ATOMIC.replace(tmp, out);
-    });
+    if (!fs.existsSync(out)) {
+      const has = (await run('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', file])).trim();
+      if (!has) return { ok: true, none: true };
+      await once(out, async () => {
+        if (fs.existsSync(out)) return;
+        fs.mkdirSync(path.dirname(out), { recursive: true });
+        const tmp = out + '.tmp.wav';
+        await new Promise((ok, ng) => track(execFile('ffmpeg', ['-v', 'error', '-y', '-i', file, '-vn', '-map', '0:a:0', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', tmp],
+          { timeout: 600000, windowsHide: true }, e => e ? ng(e) : ok())));
+        ATOMIC.replace(tmp, out);
+      });
+    }
+    const ost = fs.statSync(out);
+    const dk = `${out}|${ost.size}|${Math.trunc(ost.mtimeMs)}`;
+    let dur = durCache.get(dk);
+    if (dur === undefined) {
+      dur = await probeDur(out).catch(() => 0);
+      if (dur > 0) { durCache.set(dk, dur); scheduleDurSave(); }
+    }
     log(`動画の音 ${rel} → ${outRel}`);
-    return { ok: true, path: outRel, dur: await probeDur(out) };
+    return { ok: true, path: outRel, dur };
   }
   async function opVideoAudio(a) {
     const ids = a.clips || [], done = [], skip = [];
@@ -1284,23 +1368,106 @@ function start(opts) {
     const r = await withTimeline(tl => { OPS.applyProxy(tl, pr.proxy, $t('ex.proxyNote', { name: path.basename(f) })); });
     return Object.assign(r, { proxy: pr.proxy, bytes: pr.bytes, sec: pr.sec });
   }
-  // 🎬 テイクの動画を真ん中のプレビューで見る（editor/plan.js の ▶。2026-11-16）：軽い再生用の MP4（make_proxy.py --no-timeline・短い辺 720）を
-  // 作品の work/proxy/<元の名前>.mp4 に作る。前に作ったもののほうが元より新しければそのまま。元が WebM ならそのまま
+  // 🎬 テイクの動画を真ん中のプレビューで見る（editor/plan.js の ▶。2026-11-16）：
+  // 既にブラウザ再生可能な H.264/yuv420p/720p 以下 MP4（faststart 済み）なら無変換で即再生、それ以外はハッシュ付きキャッシュ名で work/proxy/ へ生成
+  function hasMoovEarly(file) {
+    try {
+      const fd = fs.openSync(file, 'r');
+      const buf = Buffer.alloc(65536);
+      const n = fs.readSync(fd, buf, 0, buf.length, 0);
+      fs.closeSync(fd);
+      return buf.subarray(0, n).includes(Buffer.from('moov'));
+    } catch (e) { return false; }
+  }
+  async function isDirectlyPlayableMp4(file, maxShort) {
+    if (!/\.mp4$/i.test(file) || !hasMoovEarly(file)) return false;
+    try {
+      const out = await run('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,pix_fmt,width,height', '-of', 'json', file]);
+      const streams = JSON.parse(out).streams || [];
+      const vs = streams.filter(s => s.codec_type === 'video'), aus = streams.filter(s => s.codec_type === 'audio');
+      if (vs.length !== 1) return false;
+      const v = vs[0];
+      if (v.codec_name !== 'h264' || v.pix_fmt !== 'yuv420p') return false;
+      const w = +v.width || 0, h = +v.height || 0;
+      if (!w || !h || Math.min(w, h) > maxShort) return false;
+      if (aus.some(s => s.codec_name !== 'aac')) return false;
+      return true;
+    } catch (e) { return false; }
+  }
   async function takeProxy(rel) {
     const f = inside(project, String(rel || '').replace(/\\/g, '/'));
     if (!f || !fs.existsSync(f) || !/\.(mp4|mov|mkv|webm)$/i.test(f)) throw KE('srv.op.noVideoFile', { path: rel });
     const relOf = x => path.relative(project, x).split(path.sep).join('/');
     if (/\.webm$/i.test(f)) return { ok: true, proxy: relOf(f), made: false };
-    const out = path.join(project, 'work', 'proxy', path.basename(f, path.extname(f)) + '.mp4');
-    const fresh = () => fs.existsSync(out) && fs.statSync(out).mtimeMs >= fs.statSync(f).mtimeMs;
-    if (fresh()) return { ok: true, proxy: relOf(out), made: false };
+    if (await isDirectlyPlayableMp4(f, 720)) return { ok: true, proxy: relOf(f), made: false };
+    const st = fs.statSync(f);
+    const hash = crypto.createHash('sha1').update(`${relOf(f)}|${st.size}|${Math.trunc(st.mtimeMs)}|720`).digest('hex').slice(0, 10);
+    const stem = path.basename(f, path.extname(f)).replace(/[^A-Za-z0-9_\-]/g, '_').slice(0, 40) || 'take';
+    const out = path.join(project, 'work', 'proxy', `take_${stem}_${hash}.mp4`);
+    if (fs.existsSync(out)) return { ok: true, proxy: relOf(out), made: false };
     return once(out, async () => {
-      if (fresh()) return { ok: true, proxy: relOf(out), made: false };
+      if (fs.existsSync(out)) return { ok: true, proxy: relOf(out), made: false };
       const local = await renderer.ensure();
       log(`テイクの再生用の動画: ${rel}`);
-      return new Promise(ok => { track(execFile(local.python, ['-X', 'utf8', path.join(ROOT, 'tools', 'make_proxy.py'), timelineFile, f, '--no-timeline', '--height', '720'],
+      return new Promise(ok => { track(execFile(local.python, ['-X', 'utf8', path.join(ROOT, 'tools', 'make_proxy.py'), timelineFile, f, '--no-timeline', '--height', '720', '--out', out],
         { timeout: 600000, windowsHide: true }, (e, so) => { try { ok(Object.assign(JSON.parse(String(so).trim().split(/\r?\n/).pop()), { made: true })); } catch (err) { ok({ ok: false, error: String((e && e.message) || so).slice(-600) }); } })); });
     });
+  }
+  // ローカル補助キャッシュ（thumbs・waves・work/proxy）の自動 GC（非同期・イベントループを止めない）
+  async function gcDir(dir, maxBytes, maxFiles, keepSet) {
+    let ents; try { ents = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (e) { return; }
+    const items = [];
+    let total = 0;
+    for (const e of ents) {
+      if (!e.isFile()) continue;
+      const f = path.join(dir, e.name);
+      try {
+        const st = await fs.promises.stat(f);
+        items.push({ f, size: st.size, mtime: st.mtimeMs });
+        total += st.size;
+      } catch (er) { }
+    }
+    if (total <= maxBytes && items.length <= maxFiles) return;
+    items.sort((a, b) => a.mtime - b.mtime);
+    let leftCount = items.length;
+    for (const it of items) {
+      if (total <= maxBytes * 0.85 && leftCount <= maxFiles * 0.85) break;
+      if (keepSet && keepSet.has(path.resolve(it.f).toLowerCase())) continue;
+      try { await fs.promises.unlink(it.f); total -= it.size; leftCount--; } catch (er) { }
+    }
+  }
+  async function gcLocalCaches() {
+    try {
+      const tl = readTimeline();
+      const keep = new Set();
+      if (tl.preview && tl.preview.proxy) keep.add(path.resolve(project, tl.preview.proxy).toLowerCase());
+      await gcDir(path.join(stateDir(), 'thumbs'), 200 << 20, 4000);
+      await gcDir(path.join(stateDir(), 'waves'), 100 << 20, 2000);
+      await gcDir(path.join(project, 'work', 'proxy'), 2 * (1 << 30), 100, keep);
+    } catch (e) { }
+  }
+  const gcTimer = setTimeout(() => { gcLocalCaches(); }, 5000);
+  if (gcTimer.unref) gcTimer.unref();
+  // 画像サムネイル（タイムライン・アセット一覧・インスペクタ用。元解像度 2K/4K の直配信を避け、高さ 96/160/240px の小さな JPEG を .mittler/thumbs/ にためる）
+  async function imgThumb(rel, h, baseKind) {
+    const root = baseKind === 'project' ? project : path.resolve(project, readTimeline().root || '.');
+    const f = inside(root, String(rel || '').replace(/\\/g, '/'));
+    if (!f || await hiddenInAsync(project, f) || !fs.existsSync(f) || !/\.(png|jpe?g|webp|gif|bmp)$/i.test(f)) throw KE('srv.op.noVideoFile', { path: rel });
+    const st = fs.statSync(f);
+    if (st.size <= 32768) return f;  // 32KB 以下の小さな画像はそのまま返す
+    const buckets = [64, 96, 160, 240, 320];
+    const reqH = Math.max(64, Math.min(320, parseInt(h, 10) || 160));
+    const hh = buckets.find(b => b >= reqH) || 320;
+    const key = crypto.createHash('sha1').update(`img|${f}|${st.size}|${st.mtimeMs}|${hh}`).digest('hex').slice(0, 16);
+    const out = path.join(stateDir(), 'thumbs', 'img_' + key + '.jpg');
+    if (!fs.existsSync(out)) await once(out, async () => {
+      if (fs.existsSync(out)) return;
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      const tmp = out + '.tmp.jpg';
+      await thumbJob(() => run('ffmpeg', ['-v', 'error', '-y', '-i', f, '-frames:v', '1', '-vf', `scale=-2:'min(${hh},ih)'`, '-q:v', '4', tmp]));
+      ATOMIC.replace(tmp, out);
+    });
+    return out;
   }
   // テイクの動画のサムネ（頭から 0.1 秒の 1 コマ。状態フォルダの thumbs/ にためる。thumbFor と同じ置き場と決まり）
   async function takeThumb(rel) {
@@ -1495,16 +1662,25 @@ function start(opts) {
           const clear = !!JSON.parse((await readBody(req, 1 << 12)).toString('utf8') || '{}').clear;
           const dir = path.join(cacheRoot(), 'cache', 'frames');
           let n = 0, bytes = 0;
+          const keys = new Set();
           if (fs.existsSync(dir)) {
             for (const sub of fs.readdirSync(dir, { withFileTypes: true })) {
               if (!sub.isDirectory()) continue;
-              for (const e of fs.readdirSync(path.join(dir, sub.name), { withFileTypes: true })) {
-                if (!e.isFile() || !e.name.endsWith('.jpg')) continue;
-                const f = path.join(dir, sub.name, e.name);
-                try { bytes += fs.statSync(f).size; n++; if (clear) fs.unlinkSync(f); } catch (er) { }
+              const subDir = path.join(dir, sub.name);
+              for (const e of fs.readdirSync(subDir, { withFileTypes: true })) {
+                if (!e.isFile()) continue;
+                const nm = e.name;
+                if (!nm.endsWith('.png') && !nm.endsWith('.jpg') && !nm.endsWith('.part')) continue;
+                const f = path.join(subDir, nm);
+                try {
+                  bytes += fs.statSync(f).size;
+                  if (!nm.endsWith('.part')) keys.add(nm.split('.')[0]);
+                  if (clear) fs.unlinkSync(f);
+                } catch (er) { }
               }
             }
           }
+          n = keys.size;
           if (clear) { await renderer.flush(); log(`ためたコマの絵を消した（${n} 枚）`); }
           return send(res, 200, { ok: true, frames: n, bytes, cleared: clear });
         } catch (e) { return send(res, 200, { ok: false, error: E(e) }); }
@@ -1531,6 +1707,11 @@ function start(opts) {
       //   ?src=<素材の根からのパス> → {ok, key, dur, w}。&png=1 でその絵（k＝key が付いていればブラウザに覚えておいてもらう）
       if (p === '/api/wave') {
         try {
+          const reqK = url.searchParams.get('k') || '';
+          if (url.searchParams.get('png') && /^[0-9a-f]{16}$/.test(reqK)) {
+            const direct = path.join(stateDir(), 'waves', reqK + '.png');
+            if (fs.existsSync(direct)) return sendFile(req, res, direct, 'private, max-age=86400');
+          }
           const root = path.resolve(project, readTimeline().root || '.'), file = inside(root, url.searchParams.get('src') || '');
           if (!file || !fs.existsSync(file)) return send(res, 200, { ok: false, error: 'no file' });
           const st = fs.statSync(file);
@@ -1557,23 +1738,7 @@ function start(opts) {
       if (p === '/api/video_audio' && req.method === 'POST') {
         try {
           const q = JSON.parse((await readBody(req)).toString('utf8'));
-          const root = path.resolve(project, readTimeline().root || '.'), rel = String(q.src || ''), file = inside(root, rel);
-          if (!file || !fs.existsSync(file)) return send(res, 200, { ok: false, error: $t('srv.noVideo') });
-          const has = (await run('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', file])).trim();
-          if (!has) return send(res, 200, { ok: true, none: true });
-          const st = fs.statSync(file), tag = crypto.createHash('sha1').update(`${rel}|${st.size}|${st.mtimeMs}`).digest('hex').slice(0, 6);
-          const name = (path.basename(file).replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_\-]/g, '_').replace(/_+/g, '_').slice(0, 40) || 'video') + '_' + tag + '.wav';
-          const outRel = 'assets/video_audio/' + name, out = path.join(root, 'assets', 'video_audio', name);
-          if (!fs.existsSync(out)) await once(out, async () => {  // 同じ動画の頼みが重なったら、作っている 1 つを待つ
-            if (fs.existsSync(out)) return;
-            fs.mkdirSync(path.dirname(out), { recursive: true });
-            const tmp = out + '.tmp.wav';
-            await new Promise((ok, ng) => track(execFile('ffmpeg', ['-v', 'error', '-y', '-i', file, '-vn', '-map', '0:a:0', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', tmp],
-              { timeout: 600000, windowsHide: true }, e => e ? ng(e) : ok())));
-            ATOMIC.replace(tmp, out);
-          });
-          log(`動画の音 ${rel} → ${outRel}`);
-          return send(res, 200, { ok: true, path: outRel, dur: await probeDur(out) });
+          return send(res, 200, await extractVideoAudio(String(q.src || '')));
         } catch (e) { return send(res, 200, { ok: false, error: E(e).slice(-300) }); }
       }
       if (p === '/api/thumb') {
@@ -1679,6 +1844,10 @@ function start(opts) {
         try { return sendFile(req, res, await takeThumb(url.searchParams.get('src') || ''), 'private, max-age=86400'); }
         catch (e) { return send(res, 404, { error: String(e.message || e) }); }
       }
+      if (p === '/api/imgthumb') {
+        try { return sendFile(req, res, await imgThumb(url.searchParams.get('src') || '', url.searchParams.get('h'), url.searchParams.get('base')), 'private, max-age=86400'); }
+        catch (e) { return send(res, 404, { error: String(e.message || e) }); }
+      }
       // 👁 画面の見える操作（API の ui。再生・止める・飛ぶ・選ぶ・タブ・拡大・言葉・窓）：開いている編集画面に頼んで、その答えを返す。作品は変えない
       if (p === '/api/ui' && req.method === 'POST') {
         const q = JSON.parse((await readBody(req, 1 << 16)).toString('utf8') || '{}');
@@ -1713,7 +1882,7 @@ function start(opts) {
         const id = String(url.searchParams.get('id') || '').replace(/[^A-Za-z0-9_-]/g, ''), st = String(url.searchParams.get('style') || '').replace(/[^A-Za-z0-9_-]/g, '');
         if (!presetsDir()) return send(res, 404, { error: 'no presets' });
         const f = presetThumb(id, st || 'default'); if (!f) return send(res, 404, { error: 'no thumb' });
-        return sendFile(req, res, f);
+        return sendFile(req, res, f, 'private, max-age=86400');
       }
       if (p === '/api/presets/characters/add' && req.method === 'POST') {
         const o = JSON.parse((await readBody(req)).toString('utf8'));
@@ -1846,8 +2015,9 @@ function start(opts) {
         if (!p.startsWith(pre)) continue;
         let rel = p.slice(pre.length); if (pre === '/editor/' && (rel === '' || rel.endsWith('/'))) rel += 'index.html';
         const f = inside(base, rel); if (!f) return send(res, 403, { error: 'forbidden' });
-        if (pre === '/project/' && hiddenIn(base, f)) return send(res, 403, { error: 'forbidden' });  // .git・状態フォルダ（.mittler・.claude-cut。トークン）は配らない
-        return sendFile(req, res, f);
+        if (pre === '/project/' && await hiddenInAsync(base, f)) return send(res, 403, { error: 'forbidden' });  // .git・状態フォルダ（.mittler・.claude-cut。トークン）は配らない
+        const cc = (pre === '/project/' && (url.searchParams.has('v') || url.searchParams.has('r'))) ? 'private, max-age=300' : 'private, no-cache';
+        return sendFile(req, res, f, cc);
       }
       send(res, 404, { error: 'not found' });
     } catch (e) { console.error('[mittler]', e); try { send(res, 500, { error: E(e) }); } catch (_) { } }

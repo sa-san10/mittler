@@ -86,7 +86,7 @@ DEFAULTS = {
 # 中間（補間に入れるアプスケずみ）はいつも ffv1（可逆。補間ができたら捨てる）。vf はエンコードの前の変換、args はエンコーダーの引数
 CACHE_FMTS = {
     'ffv1': {'vf': None, 'args': ['-c:v', 'ffv1', '-level', '3', '-pix_fmt', 'bgr0']},  # 可逆（RGB のまま）。前の形
-    'x264rgb10': {'vf': None, 'args': ['-c:v', 'libx264rgb', '-preset', 'medium', '-crf', '10', '-pix_fmt', 'bgr0']},
+    'x264rgb10': {'vf': None, 'args': ['-c:v', 'libx264rgb', '-preset', 'medium', '-crf', '10', '-g', '60', '-pix_fmt', 'bgr0']},
 }
 MID_FMT = 'ffv1'
 # アップスケールのモデル（Real-ESRGAN ncnn-vulkan の -n）の決まりはここだけ（2026-10-31。実写とアニメから選べる）。
@@ -443,6 +443,38 @@ def encode(d, rate, dst, cancel, log, what, vf=None, fmt=MID_FMT):
     return len(fs)
 
 
+def upscale_pngs(a, src, info, target, tmp, tag, cancel, log, model):
+    """① Real-ESRGAN で長辺を target へ上げ、FFV1 へ変換せず連番 PNG フォルダのまま返す（② RIFE へ直接渡して往復 I/O を省く）"""
+    long_ = max(info['w'], info['h'])
+    s = esrgan_scale(model, info, target)
+    din, dout = tmp / f'up_in_{tag}', tmp / f'up_out_{tag}'
+    n = len(extract(src, din, cancel, log, 'アプスケの前のコマの取り出し'))
+    if dout.exists():
+        shutil.rmtree(dout)
+    dout.mkdir(parents=True)
+    exe = find_tool(a.esrgan)
+    run_step([exe, '-i', din, '-o', dout, '-n', model, '-s', s, '-f', 'png', '-j', tool_j(a, 'esrgan')], cancel, log, 'アプスケ（Real-ESRGAN）',
+             cwd=str(Path(exe).parent))
+    shutil.rmtree(din)
+    fs = frames_of(dout)
+    got = len(fs)
+    if got != n:
+        stop('tool_failed', f'マスター書き出しが止まった：アプスケの出力のコマの数が違う（{n} → {got}）')
+    vf = None
+    out_dir = dout
+    if long_ * s != target:
+        vf = (f'scale={target}:-2' if info['w'] >= info['h'] else f'scale=-2:{target}') + ':flags=lanczos'
+        dfit = tmp / f'up_fit_{tag}'
+        if dfit.exists():
+            shutil.rmtree(dfit)
+        dfit.mkdir(parents=True)
+        run_step(['ffmpeg', '-v', 'error', '-y', '-start_number', fs[0].stem, '-i', dout / ('%0' + str(len(fs[0].stem)) + 'd.png'),
+                  '-vf', vf, '-start_number', '1', '-compression_level', '3', dfit / '%08d.png'], cancel, log, 'アプスケの大きさ調整')
+        shutil.rmtree(dout)
+        out_dir = dfit
+    return out_dir, {'frames': n, 'model': model, 'esrgan_scale': s, 'fit': vf, 'fmt': 'png_direct'}
+
+
 def upscale(a, src, info, target, dst, tmp, cancel, log, fmt, model):
     """① Real-ESRGAN（モデル model）で長辺を target に（-s は esrgan_scale、はみ出したら lanczos で合わせる）。
     fmt：補間に入れる中間なら MID_FMT（可逆）、そのまま残すなら a.cache_fmt"""
@@ -470,10 +502,16 @@ def upscale(a, src, info, target, dst, tmp, cancel, log, fmt, model):
 
 def interp_frames(a, src, info, tmp, k, cancel, log):
     """② の前半：RIFE で fps を出力の fps に（-n＝目標のコマ数。素材1本ずつ）。出力のコマのフォルダは素材ごと（k）に分ける
-    （エンコード＝後半 interp_encode は、次の素材の取り出し・RIFE と重ねて動くため）。→ (入力のフォルダ, 出力のフォルダ, 結果)"""
-    din, dout = tmp / f'ip_in_{k}', tmp / f'ip_out_{k}'
-    n = len(extract(src, din, cancel, log, '補間の前のコマの取り出し'))
-    want = int(round(n * a.master_fps / info['fps']))
+    （エンコード＝後半 interp_encode は、次の素材の取り出し・RIFE と重ねて動くため）。src が (PNG フォルダ, fps) なら展開を省いて直接入力する"""
+    if isinstance(src, tuple):
+        din, src_fps = src
+        n = len(frames_of(din))
+    else:
+        din = tmp / f'ip_in_{k}'
+        n = len(extract(src, din, cancel, log, '補間の前のコマの取り出し'))
+        src_fps = info['fps']
+    dout = tmp / f'ip_out_{k}'
+    want = int(round(n * a.master_fps / src_fps))
     if dout.exists():
         shutil.rmtree(dout)
     dout.mkdir(parents=True)
@@ -482,7 +520,7 @@ def interp_frames(a, src, info, tmp, k, cancel, log):
     got = len(frames_of(dout))
     if got != want:
         stop('tool_failed', f'マスター書き出しが止まった：補間の出力のコマの数が違う（{n} → {got}、ほしいのは {want}）')
-    shutil.rmtree(din)
+    shutil.rmtree(din, ignore_errors=True)
     return dout, {'frames_in': n, 'frames_out': want, 'fmt': a.cache_fmt}
 
 
@@ -546,15 +584,20 @@ def tools_pass(a, srcs, infos, need_up, need_ip, ip_dst, hashes, target, mdir, t
     def stage_up():
         log = tmp / 'tools_up.log'
         try:
-            for k in need_up:
+            for idx, k in enumerate(need_up):
                 rel, model = k
                 keep = k not in ip_dst  # 補間しない素材：アプスケずみが残すキャッシュ
                 dst = mdir / 'upscale' / f'{hashes[rel]}_{model}_{fmt if keep else MID_FMT}.mkv'
                 dst.parent.mkdir(parents=True, exist_ok=True)
+                direct_dir = None
                 if not keep and ip_dst[k].exists():  # 補間ずみがある：アプスケは要らない（前に止めたときの中間が残っていれば捨てる）
                     dst.unlink(missing_ok=True)
                     r = '要らない（補間ずみのキャッシュがある）'
                     say(f'upscale {rel} → 要らない（補間ずみのキャッシュがある）')
+                elif not keep and not dst.exists():
+                    # ①→② の中間は FFV1 へ変換せず連番 PNG フォルダのまま RIFE へ直接渡す（4K 圧縮・再展開の往復を全廃）
+                    direct_dir, r = upscale_pngs(a, srcs[rel], infos[rel], target, tmp, idx, cancel, log, model)
+                    say(f'upscale {rel} → PNG 直接渡し（{r}）')
                 else:
                     r = 'キャッシュ' if dst.exists() else upscale(a, srcs[rel], infos[rel], target, dst, tmp, cancel, log, fmt if keep else MID_FMT, model)
                     os.utime(dst)
@@ -567,6 +610,8 @@ def tools_pass(a, srcs, infos, need_up, need_ip, ip_dst, hashes, target, mdir, t
                         if keep:
                             used.add(str(dst.resolve()))
                             files[k] = str(dst)
+                        elif direct_dir is not None:
+                            up[k] = (direct_dir, infos[rel]['fps'])
                         else:
                             up[k] = dst
                     st['n_up'] += 1
@@ -584,7 +629,11 @@ def tools_pass(a, srcs, infos, need_up, need_ip, ip_dst, hashes, target, mdir, t
         """補間ずみができた（かキャッシュがあった）：入れた中間（アプスケずみ）を捨てて、差し替え表に入れる"""
         with lock:
             if k in up:
-                up.pop(k).unlink(missing_ok=True)
+                v = up.pop(k)
+                if isinstance(v, tuple):
+                    shutil.rmtree(v[0], ignore_errors=True)
+                else:
+                    v.unlink(missing_ok=True)
         os.utime(dst)
         say(f'interp {k[0]} → {dst.name}（{r}）')
         with lock:
@@ -633,7 +682,8 @@ def tools_pass(a, srcs, infos, need_up, need_ip, ip_dst, hashes, target, mdir, t
                 continue
             with lock:
                 src = up.get(k, srcs[k[0]])
-            dout, r = interp_frames(a, src, probe(src), tmp, i, cancel, log)
+            info_ip = None if isinstance(src, tuple) else probe(src)
+            dout, r = interp_frames(a, src, info_ip, tmp, i, cancel, log)
             wait_enc()  # 前の素材のエンコードが終わってから、この素材のエンコードを始める
             enc['th'] = threading.Thread(target=encode_bg, args=(k, dout, dst, r), daemon=True)
             enc['th'].start()

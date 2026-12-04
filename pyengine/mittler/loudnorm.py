@@ -27,7 +27,17 @@ except ImportError:
 
 
 def _sha(p):
-    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+    """大きな MP4・WAV でも RAM に一括読み込みせず 4 MiB チャンクで SHA-256 を計算"""
+    h = hashlib.sha256()
+    with open(p, 'rb') as f:
+        if hasattr(hashlib, 'file_digest'):
+            return hashlib.file_digest(f, 'sha256').hexdigest()
+        while True:
+            b = f.read(4 << 20)
+            if not b:
+                break
+            h.update(b)
+    return h.hexdigest()
 
 
 def normalize(wav, movie, out, cfg, bitrate='192k', ffmpeg='ffmpeg'):
@@ -48,13 +58,30 @@ def normalize(wav, movie, out, cfg, bitrate='192k', ffmpeg='ffmpeg'):
         return data
 
     def pcm_info(path):
+        try:
+            import numpy as np
+        except ImportError:
+            np = None
         with wave.open(str(path), 'rb') as st:
-            data = st.readframes(st.getnframes())
             if st.getsampwidth() != 2:
                 raise ValueError(t('py.ln.need16'))
-            v = array('h', data)
-            return {'frames': st.getnframes(), 'rate': st.getframerate(), 'channels': st.getnchannels(),
-                    'duration': st.getnframes() / st.getframerate(), 'clipped_samples': sum(x >= 32767 or x <= -32768 for x in v)}
+            nframes, rate, ch = st.getnframes(), st.getframerate(), st.getnchannels()
+            clipped = 0
+            chunk = 1 << 20  # 約 100 万フレーム（4 MB）ずつ処理してピークメモリを抑制
+            left = nframes
+            while left > 0:
+                data = st.readframes(min(chunk, left))
+                if not data:
+                    break
+                left -= len(data) // (2 * ch)
+                if np is not None:
+                    v = np.frombuffer(data, dtype='<i2')
+                    clipped += int(np.count_nonzero((v >= 32767) | (v <= -32768)))
+                else:
+                    v = array('h', data)
+                    clipped += sum(x >= 32767 or x <= -32768 for x in v)
+            return {'frames': nframes, 'rate': rate, 'channels': ch,
+                    'duration': nframes / rate, 'clipped_samples': clipped}
 
     original = pcm_info(wav)
     norm = out.with_name(out.stem + '_loudnorm.wav')

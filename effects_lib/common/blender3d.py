@@ -16,7 +16,7 @@ params: scene, args (JSON passed to the script), engine (CYCLES / EEVEE), sample
   device (auto = OPTIX → CUDA → HIP → CPU), denoise, transparent (transparent background), view (color view; scene = keep), blend (over / add / screen), opacity
 Blender's location: the mittler.blender.path setting (MITTLER_BLENDER). Without Blender, rendering stops with "Blender not found"."""
 META = {
-    'label': 'Blender の 3D', 'label_en': 'Blender 3D', 'window': {'clip': True}, 'scale_aware': True, 'blender': True,
+    'label': 'Blender 3D', 'label_en': 'Blender 3D', 'window': {'clip': True}, 'scale_aware': True, 'blender': True,
     'params': {
         'scene': {'type': 'text'}, 'args': {'type': 'json'},
         'engine': {'type': 'choice', 'choices': ['CYCLES', 'EEVEE']},

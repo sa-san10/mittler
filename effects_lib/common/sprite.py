@@ -13,7 +13,7 @@ DOC_EN = """Overlay image (one transparent PNG: speech bubble, hand-drawn text, 
 params: img (path relative to root), x, y (screen position of the image center, px), t0, t1 (visible time), anim (animation), scale (size factor)
 anim: pop (appears small and bounces) / soft (fades in gently) / slam (slams in large) / float (rises while floating) / zip (slides in from the side, exits left at the end) /
       wobble (jiggles) / none"""
-META = {'label': '重ね絵', 'label_en': 'Overlay', 'window': {'start': 't0', 'end': 't1'}, 'time_params': ['t0', 't1'],
+META = {'label': 'オーバーレイ', 'label_en': 'Overlay', 'window': {'start': 't0', 'end': 't1'}, 'time_params': ['t0', 't1'],
         'params': {'img': {'type': 'image'}, 'x': {'type': 'number', 'step': 1}, 'y': {'type': 'number', 'step': 1},
                    'scale': {'type': 'number', 'min': 0.05, 'max': 5, 'step': 0.01},
                    'anim': {'type': 'choice', 'choices': ['pop', 'soft', 'slam', 'float', 'zip', 'wobble', 'none']}}}
@@ -70,7 +70,15 @@ def apply(ctx, f, clip):
         img.putalpha(img.getchannel('A').point(lambda v, a=alpha: int(v * a)))
     if f.dtype != np.uint8:  # 'post' の段で float の絵を返すエフェクトのあとに置かれたとき（前は Image.fromarray が落ちた）。エンジンの切り方と同じに uint8 へ
         f = np.clip(f, 0, 255).astype(np.uint8)
-    frame = Image.fromarray(f).convert('RGBA')
     px, py = o['x'] + ox, o['y'] + oy
-    frame.alpha_composite(img, (int(px - img.width / 2), int(py - img.height / 2)))
-    return np.asarray(frame.convert('RGB'))
+    dx, dy = int(px - img.width / 2), int(py - img.height / 2)
+    fh, fw = f.shape[:2]
+    x0, y0 = max(0, dx), max(0, dy)
+    x1, y1 = min(fw, dx + img.width), min(fh, dy + img.height)
+    if x0 >= x1 or y0 >= y1:
+        return f
+    out = f.copy()
+    roi = Image.fromarray(out[y0:y1, x0:x1]).convert('RGBA')
+    roi.alpha_composite(img, (0, 0), (x0 - dx, y0 - dy))
+    out[y0:y1, x0:x1] = np.asarray(roi.convert('RGB'))
+    return out

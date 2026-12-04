@@ -171,13 +171,50 @@
   }
 
   // ---------- 音のクリップの波形・フェード ----------
-  const WAVE = new Map(); let waveTimer = null;  // 素材 → {dur, key} か 'wait'
+  const WAVE = new Map(); let waveTimer = null; const waveDirty = new Set();  // 素材 → {dur, key} か 'wait'
+  function paintWaves() {
+    if (!waveDirty.size || S.drag) return;
+    const srcs = new Set(waveDirty); waveDirty.clear();
+    const cmap = new Map();
+    for (const tr of (S.tl && S.tl.tracks) || []) for (const c of tr.clips || []) cmap.set(c.id, c);
+    for (const el of document.querySelectorAll('#laneList .clip.audio[data-id], #laneList .clip.tts[data-id]')) {
+      const c = cmap.get(el.dataset.id); if (!c) continue;
+      const s = srcOf(c); if (!s || !srcs.has(s)) continue;
+      const w = WAVE.get(s); if (!w || !w.key) continue;
+      let wv = el.querySelector('.wave');
+      if (!wv) { wv = document.createElement('div'); wv.className = 'wave'; el.appendChild(wv); }
+      wv.style.backgroundImage = `url('/api/wave?png=1&k=${w.key}&src=${encodeURIComponent(s)}&token=${TOKEN}')`;
+      wv.style.backgroundSize = `${(w.dur * S.pps).toFixed(1)}px 100%`;
+      wv.style.backgroundPosition = `${(-(c.in || 0) * S.pps).toFixed(1)}px 0`;
+    }
+  }
+  function relayoutAudio(el, c) {
+    const s = srcOf(c), w = s && WAVE.get(s), wv = el.querySelector('.wave');
+    if (wv && w && w.key) {
+      wv.style.backgroundSize = `${(w.dur * S.pps).toFixed(1)}px 100%`;
+      wv.style.backgroundPosition = `${(-(c.in || 0) * S.pps).toFixed(1)}px 0`;
+    }
+    const fi = Math.min(c.fade_in || 0, c.dur) * S.pps, fo = Math.min(c.fade_out || 0, c.dur) * S.pps;
+    const fIn = el.querySelector('.fade.in'), fOut = el.querySelector('.fade.out'), hL = el.querySelector('.fh.l'), hR = el.querySelector('.fh.r');
+    if (fIn) fIn.style.width = fi + 'px';
+    if (fOut) fOut.style.width = fo + 'px';
+    if (hL) hL.style.left = fi + 'px';
+    if (hR) hR.style.right = fo + 'px';
+  }
+  const WAVE_CONC = 2, waveQ = []; let waveRunning = 0;
+  function pumpWaves() {
+    while (waveRunning < WAVE_CONC && waveQ.length) {
+      const s = waveQ.shift();
+      waveRunning++;
+      api('/api/wave?src=' + encodeURIComponent(s), { cache: 'no-store' }).then(r => r.json()).then(j => {
+        WAVE.set(s, j && j.ok ? j : { none: true });
+        if (j && j.ok) { waveDirty.add(s); clearTimeout(waveTimer); waveTimer = setTimeout(paintWaves, 80); }
+      }).catch(() => WAVE.set(s, { none: true })).finally(() => { waveRunning--; pumpWaves(); });
+    }
+  }
   function wantWave(s) {
     if (WAVE.has(s)) return; WAVE.set(s, 'wait');
-    api('/api/wave?src=' + encodeURIComponent(s), { cache: 'no-store' }).then(r => r.json()).then(j => {
-      WAVE.set(s, j && j.ok ? j : { none: true });
-      clearTimeout(waveTimer); waveTimer = setTimeout(() => { if (!S.drag) buildTimeline(); }, 120);
-    }).catch(() => WAVE.set(s, { none: true }));
+    waveQ.push(s); pumpWaves();
   }
   function audioLane(c) {
     let h = '';
@@ -268,5 +305,5 @@
   }
 
   window.MITTLER_CUT = { splitAt, splitAtPlayhead, razorClick, razorHover, deleteSel, rippleDelete, closeGaps, copy, paste, duplicate, selectAll, nudge, jumpEdit,
-    link, unlink, setLinkOn, placeVideo, videoAudioSel, audioLane, slipIn, srcDur, setTool, refresh, waves: WAVE, init: build };
+    link, unlink, setLinkOn, placeVideo, videoAudioSel, audioLane, relayoutAudio, slipIn, srcDur, setTool, refresh, waves: WAVE, init: build };
 })();

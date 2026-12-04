@@ -165,4 +165,66 @@
 
   // ---- アイコンのボタンの中身：アイコン＋名前。名前は幅が狭いとたたむ（opt は先にたたむ）。editor.css の #bar .lb ----
   window.MITTLER_ICO = (icon, label, opt, tail) => `${ICON(icon)}<span class="lb${opt ? ' opt' : ''}">${escH(stripIcons(label))}</span>${tail ? ' ' + escH(tail) : ''}`;
+
+  // ---- ラベル・見出しのカスタムツールチップ（サブテキストをホバーで即座に表示する）----
+  // 普段は標準の title 属性として DOM に保持し、ホバー時だけ一時退避してネイティブの遅延ツールチップとの二重表示を防ぐ。
+  const TIP_SEL = 'label[title], .mlab[title], .xk[title], .cmh[title], .hasTip[title], .seedv[title], .fhint[title], .badge3d[title], .xnote span[title], #metaTabs .tab[title], #sel h2[title], #sel h3[title], #sel summary[title], #sel .metaRow b[title], #newProjDlg .dh b[title]';
+  let tipEl = null, tipHost = null, tipTimer = null;
+  function restoreTipTitle(el) {
+    if (el && el._mTipTitle != null) {
+      if (!el.getAttribute('title')) el.setAttribute('title', el._mTipTitle);
+      delete el._mTipTitle;
+    }
+  }
+  function hideTip() {
+    clearTimeout(tipTimer); tipTimer = null;
+    if (tipHost) { restoreTipTitle(tipHost); tipHost = null; }
+    if (tipEl) tipEl.hidden = true;
+  }
+  function placeTip(el, text) {
+    if (!el || !el.isConnected) { hideTip(); return; }
+    if (!tipEl) {
+      tipEl = document.createElement('div');
+      tipEl.id = 'mittlerTip';
+      tipEl.setAttribute('role', 'tooltip');
+      tipEl.hidden = true;
+      document.body.appendChild(tipEl);
+    }
+    tipEl.textContent = text;
+    tipEl.hidden = false;
+    const r = el.getBoundingClientRect(), w = tipEl.offsetWidth, h = tipEl.offsetHeight, pad = 8;
+    let left = r.left;
+    if (left + w > innerWidth - pad) left = innerWidth - w - pad;
+    if (left < pad) left = pad;
+    let top = r.top - h - 6;
+    if (top < pad) top = r.bottom + 6;
+    if (top + h > innerHeight - pad) top = Math.max(pad, innerHeight - h - pad);
+    tipEl.style.left = Math.round(left) + 'px';
+    tipEl.style.top = Math.round(top) + 'px';
+  }
+  function showTipFor(el) {
+    if (!el || el === tipHost) return;
+    // xchoice / xseg のラジオカード自体はネイティブ title に任せ、ラベル・見出しのツールチップだけ即表示する
+    if (el.closest('.xchoice, .xseg')) return;
+    const text = el.getAttribute('title');
+    if (!text) return;
+    hideTip();
+    tipHost = el;
+    el._mTipTitle = text;
+    el.removeAttribute('title');
+    tipTimer = setTimeout(() => { if (tipHost === el) placeTip(el, text); }, 120);
+  }
+  document.addEventListener('mouseover', e => {
+    const el = e.target && e.target.closest ? e.target.closest(TIP_SEL) : null;
+    if (el) showTipFor(el);
+    else if (tipHost && (!e.target || !tipHost.contains(e.target))) hideTip();
+  });
+  document.addEventListener('mouseout', e => {
+    if (tipHost && (!e.relatedTarget || !tipHost.contains(e.relatedTarget))) hideTip();
+  });
+  document.addEventListener('pointerdown', hideTip, true);
+  document.addEventListener('scroll', hideTip, true);
+  window.addEventListener('blur', hideTip);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') hideTip(); });
+  if (window.MITTLER_I18N) MITTLER_I18N.onChange(hideTip);
 })();

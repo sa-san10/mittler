@@ -17,7 +17,7 @@ params: count, size, color / color2 (each particle between the two), mode (fly /
   twinkle (0-1), orbit (camera orbit, degrees), intensity, seed, fade_in / fade_out (seconds)
 Needs the GPU (OpenGL 3.3, moderngl); stops with a reason without it. Positions depend only on the seed and time."""
 META = {
-    'label': '奥行きのある粒子', 'label_en': '3D Particles', 'window': {'clip': True}, 'scale_aware': True, 'draft': True, 'gl3d': True,
+    'label': '3D パーティクル', 'label_en': '3D Particles', 'window': {'clip': True}, 'scale_aware': True, 'draft': True, 'gl3d': True,
     'params': {
         'count': {'type': 'int', 'min': 1, 'max': 50000}, 'size': {'type': 'number', 'min': 0.002, 'max': 0.5, 'step': 0.001},
         'color': {'type': 'color'}, 'color2': {'type': 'color'}, 'mode': {'type': 'choice', 'choices': ['fly', 'drift', 'rise']},

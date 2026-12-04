@@ -306,10 +306,10 @@
     const key = `${job.started}|${r.proxy}`; if (applied === key) return; applied = key;
     // API（tools/mittler_api.py の export）で始めた書き出しは、サーバーがタイムラインに入れた（job.proxyApplied）：読み込み直すだけ
     if (job.proxyApplied || (S.tl.preview && S.tl.preview.proxy === r.proxy)) {  // 同じ名前の再生用の動画を作り直した：読み込み直す
-      const v = $('proxy'); v.removeAttribute('src'); v.setAttribute('src', projUrl(r.proxy) + '?v=' + job.finished); return;
+      reloadProxy('書き出し完了'); return;
     }
     change(() => { OPS.applyProxy(S.tl, r.proxy, X('proxyNote', { name: base(r.path) })); });
-    const v = $('proxy'); v.setAttribute('src', projUrl(r.proxy));
+    reloadProxy('書き出し完了');
   }
   async function poll() {
     clearTimeout(timer); timer = null;

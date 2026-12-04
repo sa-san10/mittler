@@ -291,8 +291,8 @@ summary{cursor:pointer}
 /* 狭い幅：ボタンの名前をたたむ（アイコンとツールチップは残る） */
 @media (max-width:1380px){#bar .lb.opt{display:none}}
 @media (max-width:1100px){#bar .lb{display:none}#bar{gap:4px;padding:0 6px}.zoom>span{display:none}.zoom input{width:84px}.status{max-width:30vw}}
-/* 幅が狭いとき：言葉の切り替えと拡大のつまみを細く（日本語の「全体」「書き出し」が長くても、幅 900 でバーに収まるように） */
-@media (max-width:1000px){.langSel button{padding:0 4px}.zoom input{width:40px}#bar{gap:3px}}  /* 2026-11-15：上のバーに「オート」が増えたぶん、拡大のつまみを短く */
+/* 幅が狭いとき：言葉の切り替え・ボタンの余白・ズームのつまみを細く（幅 900 でもバーに収まるように） */
+@media (max-width:1000px){#bar button{padding:1px 6px}#bar button.ib{padding:1px 5px}.langSel button{padding:0 4px}.zoom input{width:40px}#bar{gap:3px}}
 
 /* 上の段：左のアセット窓・プレビュー・右の欄 */
 #top{display:grid;grid-template-columns:290px 1fr 330px;min-height:0}
@@ -413,8 +413,14 @@ summary{cursor:pointer}
 .mhead .mdel{margin-left:auto;padding:0 6px;color:var(--bad)}
 .mhead .mjp,.mhead .mjn{padding:0 6px}.mrow.cutrow .mhead .mdel{margin-left:0}
 .mrow textarea,.mrow input.mval{width:100%;padding:3px 5px}
-.mlab{display:block;font-size:var(--fs-xxs);color:var(--dim);margin-top:2px}
+.mlab{display:block;font-size:var(--fs-xs);color:var(--dim);margin:6px 0 2px}
 .mnote{font-size:var(--fs-xs);margin-bottom:6px;line-height:1.5}
+/* ツールチップ付きラベル・見出し（ホバーで補足説明を表示。editor/ui.js の #mittlerTip） */
+label[title],.mlab[title],.xk[title],.cmh[title],.hasTip[title],.seedv[title],#sel h2[title],#sel h3[title],#sel summary[title],#sel .metaRow b[title],#newProjDlg .dh b[title]{cursor:help;text-decoration:underline dotted color-mix(in srgb,currentColor 45%,transparent);text-underline-offset:3px}
+.xchoice label[title],.xseg label[title],.xcheck[title],#transport .pvScale[title]{cursor:pointer;text-decoration:none}
+label[title]:has(input[type=checkbox]){cursor:pointer}
+#transport .pvScale[title]>span{cursor:help;text-decoration:underline dotted color-mix(in srgb,currentColor 45%,transparent);text-underline-offset:3px}
+#mittlerTip{position:fixed;z-index:95;max-width:min(340px,calc(100vw - 16px));padding:6px 9px;border-radius:var(--r2);background:var(--raised);color:var(--text);border:1px solid var(--line2);box-shadow:0 4px 16px var(--shadow);font:var(--fs-xs)/1.5 var(--font);pointer-events:none;white-space:pre-wrap;word-break:break-word}
 .mwarn{font-size:var(--fs-xs);color:var(--warn);margin:2px 0 3px}.mwarn .malign{margin-top:3px;font-size:var(--fs-xs);padding:1px 8px}
 
 /* 左のアセット窓 */

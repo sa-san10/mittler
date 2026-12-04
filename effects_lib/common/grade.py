@@ -9,7 +9,7 @@ STAGE = 'v7'
 DOC_EN = """Per-cut color correction (set with the sliders in the Color panel; one for the whole project if it has no cuts). On sRGB values: brightness b → contrast c → vibrance v → saturation s, clipped to 0–1.
 Applied after lighting/tone mapping and before the edge neon and text (affects the picture only).
 params: b, c, v, s (1.0 = unchanged)"""
-META = {'label': '色の手直し', 'label_en': 'Color correction', 'window': {'per_cut': True},
+META = {'label': 'カラー補正', 'label_en': 'Color correction', 'window': {'per_cut': True},
         'params': {k: {'type': 'number', 'min': 0.0, 'max': 2.0, 'step': 0.01} for k in ('b', 'c', 'v', 's')}}
 
 

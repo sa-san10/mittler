@@ -14,7 +14,7 @@ The page is the project's `html/<name>/index.html` (templates in Mittler's templ
 params: page (the page file), args (JSON passed to the page as mittler.args), seed (random seed), blend (over / add / screen), opacity
 The rendering python needs Playwright (and Chromium). Without it, rendering stops with the reason. Details: pyengine/mittler/htmllayer.py."""
 META = {
-    'label': 'HTML のレイヤー', 'label_en': 'HTML layer', 'window': {'clip': True}, 'scale_aware': True, 'html': True,
+    'label': 'HTML レイヤー', 'label_en': 'HTML layer', 'window': {'clip': True}, 'scale_aware': True, 'html': True,
     'params': {
         'page': {'type': 'text'}, 'args': {'type': 'json'},
         'seed': {'type': 'int', 'min': 0, 'max': 2147483647},

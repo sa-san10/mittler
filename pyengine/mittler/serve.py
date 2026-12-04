@@ -38,6 +38,7 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
+import numpy as np
 from PIL import Image
 
 from . import fcache
@@ -99,14 +100,34 @@ def serve(timeline, port, idle=1800, hwaccel=None, ahead=None):
                     raise
                 time.sleep(0.01)
 
+    def tl_stat():
+        try:
+            st = os.stat(timeline)
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
     def fx_sig():
         """エフェクトのファイル（effects/ の下の .py。_lib も）の更新時刻。変わったら JPEG のキャッシュを捨てる（同じ時刻でも絵が変わるので）"""
         out = []
-        for p in sorted((eng.dir / 'effects').rglob('*.py')):
+
+        def walk(d):
             try:
-                out.append((str(p), p.stat().st_mtime_ns))
+                with os.scandir(d) as it:
+                    ents = list(it)
             except OSError:
-                pass
+                return
+            for e in ents:
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        if e.name != '__pycache__':
+                            walk(e.path)
+                    elif e.name.endswith('.py') and e.is_file(follow_symlinks=False):
+                        out.append((e.path, e.stat(follow_symlinks=False).st_mtime_ns))
+                except OSError:
+                    pass
+        walk(eng.dir / 'effects')
+        out.sort()
         return tuple(out)
 
     def media_files():
@@ -159,18 +180,28 @@ def serve(timeline, port, idle=1800, hwaccel=None, ahead=None):
 
     # gen：本線の頼み（/frame・/effects）が来るたびに増える。先読みは、始めたときの gen と変わったらやめる
     files0 = media_files()
-    state = {'mtime': sig(), 'fx': fx_sig(), 'files': files0, 'media': media_sig(files0), 'loads': 1, 'cache': collections.OrderedDict(), 'hit': False, 'full': False, 'kmemo': {},
+    state = {'mtime': sig(), 'tl_stat': tl_stat(), 'checked_at': time.monotonic(), 'fx': fx_sig(), 'files': files0, 'media': media_sig(files0), 'loads': 1, 'cache': collections.OrderedDict(), 'hit': False, 'full': False, 'kmemo': {},
              'last': time.time(), 'gen': 0, 'ahead': None, 'prefetched': 0}
     wake = threading.Event()
 
-    def fresh():
-        mt = sig()
+    def fresh(quick=False):
+        ts = tl_stat()
+        # NTFS などナノ秒精度で (mtime_ns, size) が同じならタイムライン全文の SHA-1 を省略（1秒丸めFSは念のため読む）
+        if ts != state['tl_stat'] or (ts is not None and ts[0] % 1_000_000_000 == 0):
+            mt = sig()
+            state['tl_stat'] = ts
+        else:
+            mt = state['mtime']
+        now = time.monotonic()
+        if quick and mt == state['mtime'] and now - state['checked_at'] < 0.5:
+            return
+        state['checked_at'] = now
         ms = None if mt != state['mtime'] else media_sig(state['files'])
         if mt != state['mtime'] or ms != state['media']:  # タイムラインが変わった・使う絵や動画のファイルが変わった（同じ名前の上書きも）
             eng.close()
             eng.load()
             files = media_files()
-            state.update(mtime=mt, loads=state['loads'] + 1, fx=fx_sig(), files=files, media=media_sig(files))
+            state.update(mtime=mt, tl_stat=tl_stat(), loads=state['loads'] + 1, fx=fx_sig(), files=files, media=media_sig(files))
             drop_unkeyed()
             return
         fs = fx_sig()
@@ -186,21 +217,19 @@ def serve(timeline, port, idle=1800, hwaccel=None, ahead=None):
             del c[k]
         state['kmemo'] = {}
 
-    def mem_keys(t, qual, sc, dr):
-        """覚えた絵を探す鍵：ためた絵の鍵（ドラフトの頼みでも本番の絵を出す）と、時刻の鍵"""
-        fk = fcache.key(eng, t, draft_ok=True)
-        return ([('k', fk, qual, sc)] if fk else []) + [(t, qual, sc, dr)]
-
-    def mem_get(t, qual, sc, dr):
-        for k in mem_keys(t, qual, sc, dr):
+    def mem_get(t, qual, sc, dr, fk):
+        for k in ([('k', fk, qual, sc)] if fk else []) + [(t, qual, sc, dr)]:
             body = cache_get(k)
             if body is not None:
                 return body, k[0] == 'k'
         return None, False
 
-    def mem_put(t, qual, sc, dr, body):
+    def mem_put(t, qual, sc, dr, body, fk=None):
         """本番の品質の絵（ためた絵・描いた本番の絵）は、描いたあとの鍵で（Blender の絵ができると鍵が変わる）。ほかは時刻で"""
-        fk = fcache.key(eng, t, draft_ok=True) if state['full'] else None
+        if state['full']:
+            fk = fk if state['hit'] else fcache.key(eng, t, draft_ok=True)
+        else:
+            fk = None
         cache_put(('k', fk, qual, sc) if fk else (t, qual, sc, dr), body)
 
     def bump():
@@ -221,15 +250,44 @@ def serve(timeline, port, idle=1800, hwaccel=None, ahead=None):
         while len(c) > CACHE_N:
             c.popitem(last=False)
 
-    def jpeg(t, qual, sc, dr, pf=None):
+    def _encode_jpeg(img, qual):
+        """プレビュー画質（qual <= 88）は高速な cv2.imencode を使い、高画質指定（q > 88）は Pillow と完全一致させる"""
+        if qual <= 88:
+            cv2 = fcache._cv2()
+            if cv2 is not None:
+                ok, enc = cv2.imencode('.jpg', np.ascontiguousarray(img[..., ::-1]), [cv2.IMWRITE_JPEG_QUALITY, qual])
+                if ok:
+                    return enc.tobytes()
+        buf = io.BytesIO()
+        Image.fromarray(img).save(buf, 'JPEG', quality=qual)
+        return buf.getvalue()
+
+    def jpeg(t, qual, sc, dr, pf=None, fk=None):
         """1コマを（縮めて）JPEG にする。ディスクにためた絵（fcache）があればそれ、無ければ描いて、本番の品質ならためる。
         dr＝ドラフト品質（その1コマの間だけ eng.draft を立てる。ためた本番の絵があれば、そちらを出す）。鍵を取ってから呼ぶ。
         描かずに出したら state['hit'] を立てる（X-Mittler-Cache）"""
-        buf = io.BytesIO()
         state['hit'] = False
         img = None
         if pf is None:  # 計測（prof）のときは、いつも描く
-            img, _ = fcache.get(eng, t, draft_ok=True)  # ドラフトの頼みでも、ためた本番の絵があればそれ
+            if fk is None:
+                fk = fcache.key(eng, t, draft_ok=True)
+            # 縮小プレビュー（幅 PREVIEW_W 以下・画質 88 以下）は既存の .p.jpg をそのまま返す（PNG デコード・再圧縮ゼロ）
+            req_w = int(eng.W * sc / 2) * 2 if sc < 1 else eng.W
+            if fk and qual <= 88 and req_w <= fcache.PREVIEW_W:
+                pv, p = fcache.preview_of(eng, fk), fcache.path_of(eng, fk)
+                if pv.is_file() and p.is_file():
+                    try:
+                        data = pv.read_bytes()
+                        try:
+                            os.utime(p)
+                        except OSError:
+                            pass
+                        state['hit'] = state['full'] = True
+                        return data
+                    except OSError:
+                        pass
+            if fk:
+                img, _ = fcache.get(eng, t, draft_ok=True, k=fk)  # ドラフトの頼みでも、ためた本番の絵があればそれ
             state['hit'] = img is not None
         state['full'] = state['hit']
         if img is None:
@@ -250,10 +308,10 @@ def serve(timeline, port, idle=1800, hwaccel=None, ahead=None):
             if pf is not None:
                 pf['shrink'] = round((time.perf_counter() - ts_) * 1000, 1)
         tj = time.perf_counter()
-        Image.fromarray(img).save(buf, 'JPEG', quality=qual)
+        out = _encode_jpeg(img, qual)
         if pf is not None:
             pf['jpeg'] = round((time.perf_counter() - tj) * 1000, 1)
-        return buf.getvalue()
+        return out
 
     def prefetch():
         """先読みのスレッド：最後の頼みのあと、ほかの頼みが来なければ、その先のコマを順にキャッシュへ"""
@@ -277,14 +335,15 @@ def serve(timeline, port, idle=1800, hwaccel=None, ahead=None):
                     if state['gen'] != g:
                         break
                     try:
-                        fresh()
+                        fresh(quick=True)
                         tt = (n0 + i) / eng.fps  # 本線の round(t * fps) / fps と同じ値
                         if tt >= eng.duration:
                             break
-                        if mem_get(tt, qual, sc, dr)[0] is not None:
+                        fk = fcache.key(eng, tt, draft_ok=True)
+                        if mem_get(tt, qual, sc, dr, fk)[0] is not None:
                             continue
                         eng.check = stop
-                        body = jpeg(tt, qual, sc, dr)
+                        body = jpeg(tt, qual, sc, dr, fk=fk)
                     except Interrupted:
                         break
                     except Exception as e:  # 描けないコマ（エフェクトの間違いなど）：先読みはやめる。本線で頼まれたらエラーを返す
@@ -292,13 +351,15 @@ def serve(timeline, port, idle=1800, hwaccel=None, ahead=None):
                         break
                     finally:
                         eng.check = None
-                    mem_put(tt, qual, sc, dr, body)
+                    mem_put(tt, qual, sc, dr, body, fk=fk)
                     state['prefetched'] += 1
 
     if ahead:
         threading.Thread(target=prefetch, daemon=True).start()
 
     class H(http.server.BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'  # Keep-Alive で毎フレームの TCP 接続・切断を削減
+
         def log_message(self, *a):
             pass
 
@@ -318,7 +379,8 @@ def serve(timeline, port, idle=1800, hwaccel=None, ahead=None):
             state['last'] = time.time()
             try:
                 if u.path == '/quit':
-                    self.send(200, b'bye', 'text/plain')
+                    self.close_connection = True
+                    self.send(200, b'bye', 'text/plain', {'Connection': 'close'})
                     threading.Thread(target=srv.shutdown, daemon=True).start()
                     return
                 if u.path == '/effects':
@@ -369,17 +431,18 @@ def serve(timeline, port, idle=1800, hwaccel=None, ahead=None):
                     n = n0
                     while n < n1:  # 200 コマずつ鍵を取る（そのあいだにプレビューの頼みが入れる）
                         with lock:
-                            fresh()
+                            fresh(quick=(n > n0))
                             memo = state['kmemo']
                             bl = [(float(c['start']), float(c['start']) + float(c['dur'])) for c in eng.effect_clips if c.get('effect') == 'blender3d']
-                            for m in range(n, min(n1, n + 200)):
-                                t = m / fps
-                                k = memo.get(m)
-                                if k is None:
-                                    k = fcache.key(eng, t) or ''
-                                    if not any(s <= t < e for s, e in bl):  # Blender の絵のコマは、描けると鍵が変わるので覚えない
-                                        memo[m] = k
-                                keys.append(k if k and fcache.preview_of(eng, k).is_file() else '')
+                            with fcache.batch(eng):
+                                for m in range(n, min(n1, n + 200)):
+                                    t = m / fps
+                                    k = memo.get(m)
+                                    if k is None:
+                                        k = fcache.key(eng, t) or ''
+                                        if not any(s <= t < e for s, e in bl):  # Blender の絵のコマは、描けると鍵が変わるので覚えない
+                                            memo[m] = k
+                                    keys.append(k if k and fcache.preview_of(eng, k).is_file() else '')
                         n += 200
                     body = json.dumps({'fps': fps, 'n0': n0, 'keys': keys}, separators=(',', ':'))
                     return self.send(200, body.encode('utf-8'), 'application/json')
@@ -408,12 +471,13 @@ def serve(timeline, port, idle=1800, hwaccel=None, ahead=None):
                         t = round(t * eng.fps) / eng.fps  # コマにそろえる
                         t0 = time.time()
                         # 覚えた絵：ためた絵の鍵（本番の品質。ドラフトの頼みにも出す）か時刻の鍵（ドラフトの絵は別の枠。draft=1 の絵を、ドラフトでない頼みに返さない）
-                        body, hit = mem_get(t, qual, sc, dr) if pf is None else (None, False)
+                        fk = fcache.key(eng, t, draft_ok=True) if pf is None else None
+                        body, hit = mem_get(t, qual, sc, dr, fk) if pf is None else (None, False)
                         if body is None:
-                            body = jpeg(t, qual, sc, dr, pf)
+                            body = jpeg(t, qual, sc, dr, pf, fk=fk)
                             hit = state['hit']
                             if pf is None:
-                                mem_put(t, qual, sc, dr, body)
+                                mem_put(t, qual, sc, dr, body, fk=fk)
                         ms = int((time.time() - t0) * 1000)
                         g = state['gen']
                     extra = {'X-Mittler-T': repr(t), 'X-Mittler-Ms': str(ms), 'X-Mittler-Loads': str(state['loads'])}

@@ -3,6 +3,23 @@
 Notable changes to Mittler. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions before 0.9.0 were development builds used by the author and were not published; they are summarized here so the history of each feature is visible.
 
+## [0.9.9] (alpha) - 2026-12-02
+
+### Changed
+- Caching and media handling were reworked across the editor, the local server, the render engine and export/master/audio/proxy for speed and lower resource use. Rendered frames are unchanged (bit-identical stills), except tiny anti-aliasing differences on subtitle edges in the preview (export is unchanged). See `docs/キャッシュとメディア高速化.md`. Highlights:
+  - Image thumbnails (`/api/imgthumb`) instead of full-size images in the timeline, asset panel and inspector; ETag/304 for static files; persistent media-duration cache.
+  - Keep-alive connection to the render server and direct serving of cached preview frames; limited concurrent requests for cached playback, waveforms and thumbnails.
+  - Web Audio: limited concurrent decoding, preloading around the playhead, a 256 MB cache.
+  - Background rendering and parallel export use resident workers; frame-cache writes happen in the background. Subtitle-only edits can re-export without re-rendering video (`ass_mode`).
+  - Master export passes PNG folders directly from upscaling to RIFE; `enhance` runs as a single ffmpeg pipeline; libx264 thread count is tuned for parallel export.
+  - Audio mix: input seeking, one-pass output, and a mix cache.
+  - Playback videos: browser-playable takes are used without re-encoding; proxy creation uses a hardware H.264 encoder when available (NVENC/QSV/AMF, falls back to libx264; `--no-hw` or `MITTLER_PROXY_NO_HW=1` to disable).
+  - Automatic cleanup of thumbnail, waveform and proxy caches.
+- Japanese UI wording unified (katakana terms), and secondary texts moved into hover tooltips.
+
+### Fixed
+- `fcache.trim()` no longer scans the whole cache on the first frame of every new process; `/api/fcache` now counts and clears `.png` frames.
+
 ## [0.9.8] (alpha) - 2026-11-30
 
 ### Changed

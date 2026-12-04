@@ -97,6 +97,7 @@ class VideoClip:
             self.durs = [float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', str(c)],
                                               capture_output=True, text=True).stdout.strip() or 0) for c in self.clips]
         self.proc, self.key, self.last = None, None, np.zeros((self.H, self.W, 3), np.uint8)
+        self.last_key = None  # self.last が保持している (ci, fi)（スロー・音ハメで同一コマが連続したときに ffmpeg を再起動しない）
         self.hw = False  # 開いている ffmpeg が GPU で読んでいるか
         self.got = False  # 本物のコマを1枚でも読んだか（読む前に「尽きた」となったら、黒ではなく素材の最後のコマを出す）
         self.offset = float(clip.get('in', clip.get('offset', 0.0)))  # 編集画面は in と書く
@@ -117,27 +118,28 @@ class VideoClip:
             if over > 0.5 / self.fps:
                 self.offset = over
 
-    def close(self):
-        if self.proc:
-            self.proc.kill()
-            self.proc = None
-
-    def release(self):
-        """開いている ffmpeg を止める（Engine._opened が、しばらく使っていないクリップに。2026-11-12）。最後に読んだ絵（self.last・self.got）は残す：
-        素材が尽きたあとのコマはそれを出す。次に読むときは、今までも通っていた道（開き直してシーク。"sample": "source" は頭から読み直し）になる"""
+    def _kill_proc(self):
         if self.proc:
             self.proc.kill()
             try:
-                self.proc.stdout.close()
+                if self.proc.stdout:
+                    self.proc.stdout.close()
                 self.proc.wait(timeout=5)
             except Exception:
                 pass
             self.proc = None
+
+    def close(self):
+        self._kill_proc()
+
+    def release(self):
+        """開いている ffmpeg を止める（Engine._opened が、しばらく使っていないクリップに。2026-11-12）。最後に読んだ絵（self.last・self.got）は残す：
+        素材が尽きたあとのコマはそれを出す。次に読むときは、今までも通っていた道（開き直してシーク。"sample": "source" は頭から読み直し）になる"""
+        self._kill_proc()
         self.key = None
 
     def _open(self, ci, fi):
-        if self.proc:
-            self.proc.kill()
+        self._kill_proc()
         vf = f'scale={self.W}:{self.H}:force_original_aspect_ratio=increase,crop={self.W}:{self.H},fps={self.fps}'
         hw = ['-hwaccel', self.eng.hwaccel] if self.eng.hwaccel else []  # GPU で読む（settings.decode.hwaccel。出る rgb24 は同じ）
         # 素材のコマ fi（素材を頭から読んで fps にそろえた並びの fi 番目）から読み始める。どこから開いても「頭から順に読んだ絵」と同じコマが出るようにする（2026-11-12）。
@@ -192,8 +194,7 @@ class VideoClip:
         if i in self.frames:
             return self.frames[i]
         if self.proc is None or i < self.pos:
-            if self.proc:
-                self.proc.kill()
+            self._kill_proc()
             self.proc = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', str(self.clips[0]), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
                                          stdout=subprocess.PIPE)
             self.pos, self.frames = 0, {}
@@ -251,6 +252,8 @@ class VideoClip:
                 self._tail(len(self.durs) - 1)
             return self.last  # 動画が尽きたら最後のコマで止める
         fi = int(round(t * self.fps))
+        if self.got and self.last_key == (ci, fi):
+            return self.last
         if self.key and self.key[0] == ci and 0 < fi - self.key[1] <= 8 and self.proc:
             self.proc.stdout.read(self.W * self.H * 3 * (fi - self.key[1]))
             self.key = (ci, fi)
@@ -263,9 +266,12 @@ class VideoClip:
             if self.grade:
                 from .lib import curve
                 img = np.asarray(curve.apply(Image.fromarray(img), *self.grade))
-            self.last, self.got = img, True
+            self.last, self.got, self.last_key = img, True, (ci, fi)
         elif not self.got:  # 素材の終わりぎわで読めなかった（シークした先にコマが無い）
             self._tail(ci)
+            self.last_key = (ci, fi) if self.got else None
+        else:
+            self.last_key = (ci, fi)
         return self.last
 
 
@@ -289,8 +295,21 @@ class ImageClip:
     切り取りの位置（view：x0・y0・scale・base）は 'scene' 段のエフェクト（フキダシ・キラキラ）が画像に貼りつくのに使う（ctx.view）。"""
     def __init__(self, eng, clip):
         self.clip, self.W, self.H = clip, eng.W, eng.H
-        self.src = Image.open(eng.root / clip['src']).convert('RGB')
+        p = eng.root / clip['src']
+        try:
+            st = os.stat(p)
+            ck = (str(p), st.st_mtime_ns, st.st_size)
+        except OSError:
+            ck = None
+        src = eng._img_cache.get(ck) if ck is not None else None
+        if src is None:
+            src = Image.open(p).convert('RGB')
+            if ck is not None:
+                eng._img_cache[ck] = src
+        self.src = src
         self.view = None
+        self._last_key = None
+        self._last_img = None
 
     def close(self):
         pass
@@ -324,13 +343,18 @@ class ImageClip:
         x0 = min(max(cx * sw - cw / 2 + dx * sw / W, 0), sw - cw)
         y0 = min(max(cy * sh - ch / 2 + dy * sh / H, 0), sh - ch)
         self.view = {'x0': x0, 'y0': y0, 'cw': cw, 'ch': ch, 'sw': sw, 'sh': sh, 'scale': W / cw, 'base': W / sw}
+        rkey = (z, x0, y0, cw, ch)
+        if self._last_key == rkey and self._last_img is not None:
+            return self._last_img
         if z < 1:  # 縮小（タイトルの弾み）：黒地の真ん中
             small = src.resize((int(W * z), int(H * z)), Image.BICUBIC)
             frame = Image.new('RGB', (W, H), (0, 0, 0))
             frame.paste(small, ((W - small.width) // 2, (H - small.height) // 2))
         else:
             frame = src.resize((W, H), Image.BICUBIC, box=(x0, y0, x0 + cw, y0 + ch))
-        return np.asarray(frame)
+        out = np.asarray(frame)
+        self._last_key, self._last_img = rkey, out
+        return out
 
 
 class PlanClip:
@@ -339,14 +363,23 @@ class PlanClip:
     動画のテイクを選んでいれば（video.activeTake）、採用する前でもそのテイクの動画を頭から映す（2026-10-24。採用する前に流れの中で見比べられるように）。
     映像トラックのすぐ下に置くので、採用した映像クリップが上にあれば、そちらが映る。"""
     def __init__(self, eng, clip):
-        self.clip, self.W, self.H = clip, eng.W, eng.H
+        self.eng, self.clip, self.W, self.H = eng, clip, eng.W, eng.H
         tk = plan_take(clip)
         self.take = VideoClip(eng, {'id': clip['id'] + '__take', 'map_id': clip['id'], 'src': [tk['src']], 'in': 0, 'speed': 1}) if tk and (eng.root / tk['src']).is_file() else None
+        self.imgs = None  # 動画テイクが無いときだけ初回フレームで遅延ロード（不要な4K静止画の常駐を回避）
+        self._single_u8 = None
+
+    def _ensure_imgs(self):
+        if self.imgs is not None:
+            return
         self.imgs = []
         for k in ('start_frame', 'end_frame'):
-            src = (clip.get(k) or {}).get('src')
-            p = eng.root / src if src else None
+            src = (self.clip.get(k) or {}).get('src')
+            p = self.eng.root / src if src else None
             self.imgs.append(self._cover(p) if p and p.is_file() else None)
+        a, b = self.imgs
+        if (a is None) ^ (b is None):
+            self._single_u8 = (a if a is not None else b).astype(np.uint8)
 
     def _cover(self, p):
         im = Image.open(p).convert('RGB')
@@ -363,11 +396,12 @@ class PlanClip:
     def frame(self, tl, cam=None):
         if self.take:
             return self.take.frame(tl, cam)
+        self._ensure_imgs()
         a, b = self.imgs
         if a is None and b is None:
             return np.zeros((self.H, self.W, 3), np.uint8)
-        if a is None or b is None:
-            return (a if a is not None else b).astype(np.uint8)
+        if self._single_u8 is not None:
+            return self._single_u8
         p = _ease(tl / max(float(self.clip['dur']), 1e-6))
         return np.clip(np.rint(a + (b - a) * p), 0, 255).astype(np.uint8)
 
@@ -454,6 +488,7 @@ class Engine:
         self.used_draft = False
         self._tree_sig = None   # effects/ の下の .py の印（_fx_tree）
         self._tree_frame = None
+        self.watch_effects = True  # バッチ書き出し・bake 中は False にして毎コマの effects/ 走査・stat を省略
         # 作品の effects/（_lib など）に __pycache__ を書かない（作品のフォルダを汚さない。2026-11-16 使ってみた知らせ）。読む速さはほぼ同じ
         sys.dont_write_bytecode = True
         self._hwaccel_arg = hwaccel  # 映像を GPU で読む（"cuda" など）。None ならタイムラインの settings.decode.hwaccel、"none" なら CPU
@@ -492,6 +527,7 @@ class Engine:
         self.sections = self._meta_kind('sections').get('items', [])
         self.cuts = sorted(self._meta_kind('cuts').get('items', []), key=lambda c: c['start'])
         self.cache = {}
+        self._img_cache = {}
         self._luts = {}
         self._mods = {}
         self._frame_no = 0
@@ -553,20 +589,30 @@ class Engine:
         変わっていたら、作品の effects/ の下から import された部品を sys.modules から外し、エフェクトも全部読み直す（2026-11-16。
         前は、エフェクトのファイルは読み直しても、エフェクトが import した部品（effects/_lib/*.py・ほかのエフェクト）は最初に読んだ版が
         描画サーバーの中に残り、書きかけの古い部品と新しい部品の組み合わせで落ちていた）"""
-        if self._tree_frame == self._frame_no:
+        if not self.watch_effects or self._tree_frame == self._frame_no:
             return
         self._tree_frame = self._frame_no
         base = self.dir / 'effects'
         sig = []
         if base.is_dir():
-            for p in sorted(base.rglob('*.py')):
-                if '__pycache__' in p.parts:
-                    continue
+            def _walk(d):
                 try:
-                    st = p.stat()
-                    sig.append((str(p), st.st_mtime_ns, st.st_size))
+                    with os.scandir(d) as it:
+                        ents = list(it)
                 except OSError:
-                    pass
+                    return
+                for e in ents:
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            if e.name != '__pycache__':
+                                _walk(e.path)
+                        elif e.name.endswith('.py') and e.is_file(follow_symlinks=False):
+                            st = e.stat(follow_symlinks=False)
+                            sig.append((e.path, st.st_mtime_ns, st.st_size))
+                    except OSError:
+                        pass
+            _walk(base)
+            sig.sort()
         sig = tuple(sig)
         if self._tree_sig is not None and sig != self._tree_sig:
             root = str(base.resolve()).lower() + os.sep
@@ -579,6 +625,17 @@ class Engine:
 
     def effect(self, name):
         """プロジェクトの effects/<name>.py（変わっていたら読み直す。確かめるのは1コマに1回。import した部品が変わったときも：_fx_tree）"""
+        if not self.watch_effects:
+            got = self._mods.get(name)
+            if got is not None:
+                return got[1]
+            p = self.dir / 'effects' / f'{name}.py'
+            spec = importlib.util.spec_from_file_location(f'mittler_effect_{name}', p)
+            mod = importlib.util.module_from_spec(spec)
+            sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+            spec.loader.exec_module(mod)
+            self._mods[name] = (0, mod, self._frame_no)
+            return mod
         self._fx_tree()
         got = self._mods.get(name)
         if got and got[2] == self._frame_no:

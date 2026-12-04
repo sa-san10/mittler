@@ -16,6 +16,7 @@
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -50,15 +51,17 @@ def bake(tl, t_from, jobs=None, chunk=CHUNK, stop=None):
     stop = Path(stop) if stop else None
     stopped = lambda: stop is not None and stop.exists()  # noqa: E731
     eng = Engine(tl)
+    eng.watch_effects = False
     fps = eng.fps
     nall = int(round(eng.duration * fps))
     n0 = max(0, min(nall, int(round(float(t_from) * fps))))
     order = list(range(n0, nall)) + list(range(0, n0))
     todo = []
-    for n in order:  # ためてある・ためない描き方のコマは飛ばす（鍵は 1 コマ 1 ミリ秒ほど）
-        k, ok = fcache.has(eng, n / fps)
-        if k and not ok:
-            todo.append(n)
+    with fcache.batch(eng):
+        for n in order:  # ためてある・ためない描き方のコマは飛ばす（鍵は 1 コマ 1 ミリ秒ほど）
+            k, ok = fcache.has(eng, n / fps)
+            if k and not ok:
+                todo.append(n)
     total = len(todo)
     print(f'BAKE 0 {total}', flush=True)
     if not total or stopped():
@@ -81,11 +84,66 @@ def bake(tl, t_from, jobs=None, chunk=CHUNK, stop=None):
         cur.append(n)
     if cur:
         chunks.append(cur)
-    jobs = max(1, int(jobs or default_jobs()))
+    jobs = max(1, min(int(jobs or default_jobs()), len(chunks)))
     here = Path(__file__).resolve().parent.parent
     from .procs import suspend_tree
     pause = Path(str(stop) + '.pause') if stop else None
-    procs, i, last, paused = [], 0, 0.0, False
+    env = os.environ.copy()
+    if jobs > 1:
+        env.setdefault('MITTLER_GRAY_MB', '64')  # 並列ワーカーでマスクキャッシュが膨らみすぎないよう上限
+    cmd = [sys.executable, '-X', 'utf8', '-B', '-m', 'mittler', 'bake-part', str(tl), '--stdin'] + (['--stop', str(stop)] if stop else [])
+    procs = [subprocess.Popen(cmd, cwd=str(here), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              text=True, encoding='utf-8', errors='replace', creationflags=LOW) for _ in range(jobs)]
+    q_lock = threading.Lock()
+    state = {'next': 0, 'done': 0, 'paused': False}
+
+    def feed(p):
+        """常駐ワーカー 1 本へチャンクを順に送り、完了コマ数を受け取る（Python/Engine の再起動を省く）"""
+        try:
+            while not stopped():
+                while state['paused'] and not stopped():
+                    time.sleep(0.1)
+                if stopped():
+                    break
+                with q_lock:
+                    if state['next'] >= len(chunks):
+                        break
+                    c = chunks[state['next']]
+                    state['next'] += 1
+                try:
+                    p.stdin.write(f'{c[0]} {c[-1]}\n')
+                    p.stdin.flush()
+                except OSError:
+                    break
+                ok = False
+                for line in p.stdout:
+                    line = line.strip()
+                    if line.startswith('@@BAKE_DONE '):
+                        try:
+                            n_done = int(line.split()[1])
+                        except (IndexError, ValueError):
+                            n_done = 0
+                        with q_lock:
+                            state['done'] += n_done
+                        ok = True
+                        break
+                if not ok:
+                    break
+        finally:
+            try:
+                p.stdin.close()
+            except OSError:
+                pass
+            try:
+                p.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                pass
+
+    threads = [threading.Thread(target=feed, args=(p,), daemon=True) for p in procs]
+    for th in threads:
+        th.start()
+
+    last = 0.0
 
     def set_paused(on):
         for p in procs:
@@ -95,52 +153,86 @@ def bake(tl, t_from, jobs=None, chunk=CHUNK, stop=None):
                 except OSError:
                     pass
     try:
-        while (i < len(chunks) or any(p.poll() is None for p in procs)) and not stopped():
+        while any(th.is_alive() for th in threads) and not stopped():
             want = pause is not None and pause.exists()
-            if want != paused:  # シークのあいだ止める・終わったら続ける
+            if want != state['paused']:  # シークのあいだ止める・終わったら続ける
                 set_paused(want)
-                paused = want
+                state['paused'] = want
                 print('BAKE_PAUSED' if want else 'BAKE_RESUMED', flush=True)
-            while not paused and i < len(chunks) and sum(p.poll() is None for p in procs) < jobs:
-                c = chunks[i]
-                cmd = [sys.executable, '-X', 'utf8', '-B', '-m', 'mittler', 'bake-part', str(tl), '--first', str(c[0]), '--last', str(c[-1])] + \
-                      (['--stop', str(stop)] if stop else [])
-                procs.append(subprocess.Popen(cmd, cwd=str(here), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=LOW))
-                i += 1
             if time.time() - last > 1.0:
                 last = time.time()
-                done = sum(len(chunks[j]) for j, p in enumerate(procs) if p.poll() is not None)
-                print(f'BAKE {done} {total}', flush=True)
+                with q_lock:
+                    d_now = state['done']
+                print(f'BAKE {d_now} {total}', flush=True)
             time.sleep(0.1)
     finally:
-        if paused:  # 止めた区間のプロセスは、続けてから止まってもらう（一時停止のままでは止める印を見られない）
+        if state['paused']:  # 止めた区間のプロセスは、続けてから止まってもらう（一時停止のままでは止める印を見られない）
             set_paused(False)
+            state['paused'] = False
         if stopped():
             from .procs import kill_tree
+            for p in procs:
+                try:
+                    p.stdin.close()
+                except OSError:
+                    pass
             t_end = time.time() + 15  # 区間のプロセスはコマの区切りで止まる。待っても止まらなければ止める
             while any(p.poll() is None for p in procs) and time.time() < t_end:
                 time.sleep(0.2)
             for p in procs:
                 if p.poll() is None:
                     kill_tree(p)
-    print(f'BAKE {sum(len(chunks[j]) for j, p in enumerate(procs) if p.poll() is not None)} {total}', flush=True)
+        for th in threads:
+            th.join(timeout=5)
+    with q_lock:
+        d_fin = state['done']
+    print(f'BAKE {d_fin} {total}', flush=True)
     print('BAKE_DONE', flush=True)
     return total
 
 
-def bake_part(tl, first, last, stop=None):
-    """コマ first〜last（どちらも入れる）を描いてためる。ためてあるコマは飛ばす。--stop ができたらコマの区切りで止まる"""
+def bake_part(tl, first, last, stop=None, stream=False):
+    """コマ first〜last（どちらも入れる）を描いてためる。stream=True なら stdin から「first last」を連続処理する常駐ワーカー"""
     stop = Path(stop) if stop else None
     eng = Engine(tl)
-    try:
-        for n in range(int(first), int(last) + 1):
+    eng.watch_effects = False
+    from . import helpers
+    if os.environ.get('MITTLER_GRAY_MB'):
+        try:
+            helpers.set_mask_cache_mb(int(os.environ['MITTLER_GRAY_MB']))
+        except ValueError:
+            pass
+    bl = [(float(c['start']), float(c['start']) + float(c['dur'])) for c in eng.effect_clips if c.get('effect') == 'blender3d']
+    writer = fcache.AsyncWriter(max_pending=4)
+
+    def run_range(a, b):
+        done = 0
+        for n in range(int(a), int(b) + 1):
             if stop is not None and stop.exists():
                 break
             t = n / eng.fps
             k, ok = fcache.has(eng, t)
             if not k or ok:
+                done += 1
                 continue
             img = eng.render(t)
-            fcache.put(eng, t, img)
+            writer.submit(eng, t, img, k=None if any(s <= t < e for s, e in bl) else k)
+            done += 1
+        return done
+
+    try:
+        with fcache.batch(eng):
+            if stream:
+                for line in sys.stdin:
+                    if stop is not None and stop.exists():
+                        break
+                    parts = line.strip().split()
+                    if len(parts) != 2:
+                        continue
+                    done = run_range(int(parts[0]), int(parts[1]))
+                    print(f'@@BAKE_DONE {done}', flush=True)
+            else:
+                run_range(first, last)
     finally:
+        writer.close()
         eng.close()

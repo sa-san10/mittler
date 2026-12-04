@@ -59,20 +59,20 @@ try:
         pg.wait_for_function("() => { const v = document.getElementById('proxy'); return v.error || v.readyState >= 1; }", timeout=30000)
         pg.click('#play'); time.sleep(3)
         st = pg.inner_text('#status')
-        check('再生用の動画を再生できません' in st, f'1 壊れた再生用の動画では、上のバーに注意（{st[:60]}）')
+        check('プロキシ動画を再生できません' in st, f'1 壊れたプロキシ動画では、上のバーに注意（{st[:60]}）')
         pg.click('#play'); time.sleep(0.5)  # 止める（止めると注意は消える）
         pg.click('#play'); time.sleep(3)  # もう一度：まだ壊れているので注意が出る
         pg.evaluate("document.getElementById('status').click()"); pg.wait_for_selector('#logPanel:not([hidden])', timeout=5000)
         now, log = pg.inner_text('#logPanel .lgNow'), pg.inner_text('#logPanel .lgLog')
-        check('再生用の動画を再生できません' in now and 'error' in log, f'2 知らせとログの窓：全文と記録（記録 {len(log.splitlines())} 行）')
+        check('プロキシ動画を再生できません' in now and 'error' in log, f'2 通知とログの窓：全文と記録（記録 {len(log.splitlines())} 行）')
         us = pg.evaluate("getComputedStyle(document.querySelector('#logPanel .lgLog')).userSelect")
         pg.click('#logPanel [data-lg=copy]'); time.sleep(0.4)
         clip = pg.evaluate('navigator.clipboard.readText()')
-        check(us in ('text', 'auto') and '再生用の動画を再生できません' in clip, f'2 選べる（{us}）・コピーで全文と記録がクリップボードに')
+        check(us in ('text', 'auto') and 'プロキシ動画を再生できません' in clip, f'2 選べる（{us}）・コピーで全文と記録がクリップボードに')
         pg.click('#logPanel [data-lg=close]')
         # 上のバーのログのボタン：知らせが無くても、いつでも同じ窓が開く（2026-11-29）
         pg.click('#logBtn'); pg.wait_for_selector('#logPanel:not([hidden])', timeout=5000)
-        check('再生用の動画を使わずに再生' in pg.inner_text('#logPanel .lgLog'), '2 上のバーのログのボタンでも、知らせとログの窓が開く')
+        check('再生用の動画を使わずに再生' in pg.inner_text('#logPanel .lgLog'), '2 上のバーのログのボタンでも、通知とログの窓が開く')
         pg.click('#logPanel [data-lg=close]')
         pg.click('#play'); time.sleep(0.5)  # 止める
         tmp = pdir / 'clip.webm.new'
@@ -83,7 +83,7 @@ try:
         pg.click('#play'); time.sleep(3)
         v = pg.evaluate("() => { const v = document.getElementById('proxy'); return {err: v.error && v.error.code, t: v.currentTime, paused: v.paused, rs: v.readyState}; }")
         st = pg.inner_text('#status')
-        check(not v['err'] and not v['paused'] and v['t'] > 1.5 and '再生用の動画を再生できません' not in st, f'3 置きかわった動画を読み直して流れる（{v}・上のバー「{st[:30]}」）')
+        check(not v['err'] and not v['paused'] and v['t'] > 1.5 and 'プロキシ動画を再生できません' not in st, f'3 置きかわった動画を読み直して流れる（{v}・上のバー「{st[:30]}」）')
         if v['err'] or v['paused']:
             print('log:', pg.evaluate('window.MITTLER_EDITOR.logBuf.slice(-12).join("\\n")'))
         pg.click('#play')

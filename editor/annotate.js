@@ -26,7 +26,7 @@
       <span class="sep"></span>${WIDTHS.map(([w, n]) => `<button data-width="${w}" title="${esc($t('an.wTip', { w: $t('an.w.' + n) }))}">${esc($t('an.w.' + n))}</button>`).join('')}
       <span class="sep"></span><button data-act="undo" title="${esc($t('an.undo'))}">${MITTLER_ICON('undo-2')}</button><button data-act="clear" title="${esc($t('an.clear'))}">${MITTLER_ICON('eraser')}</button>
       <span class="ainfo"></span></div>
-    <div class="abtns"><span class="ahint">${$t('an.hint')}</span><span class="sp"></span><button data-act="cancel">${$t('an.cancel')}</button><button data-act="send" class="primary">${$t('an.send')}</button></div>`;
+    <div class="abtns"><span class="ahint hasTip" title="${esc($t('an.hint.tip'))}">${$t('an.hint')}</span><span class="sp"></span><button data-act="cancel">${$t('an.cancel')}</button><button data-act="send" class="primary" title="${esc($t('an.hint.tip'))}">${$t('an.send')}</button></div>`;
   }
   paint();
 
