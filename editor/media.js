@@ -555,6 +555,7 @@
     has: () => !!S.tl && audioClips().length > 0,
     invalidate() {
       AU.ver++;
+      for (const job of AU.q) job.ok(null);
       AU.bufs.clear(); AU.totalBytes = 0; AU.q = [];
     },
     preload(at) {

@@ -1,7 +1,7 @@
 """new_project.js で作ったばかりの作品で、編集画面がひととおり動くかの確認（ヘッドレス、localhost だけ。サーバーの PC で本当に描く）。
   <Playwright の python> -X utf8 tools\\smoke_new_project.py <URL> --timeline <作品>\\<名前>.cut.json
 作品は試し用に作ったものを使う（ユーザーの作品で流さない）。assets/images に画像を1枚入れておくこと。
-確かめること：空のタイムラインが開く（トラック4本・エラーなし）→ 最初の1コマ → 画像を置く → 字幕を足して文字を入れる（字の
+確かめること：空のタイムラインが開く（トラック5本・エラーなし）→ 最初の1コマ → 画像を置く → 字幕を足して文字を入れる（字の
 ファイルが無くても Windows の字で描ける）→ 色の卓（カットが無いので全体）→ トラックの 👁（映像を隠すと絵が変わり、戻すと同じ絵）・🔈・シャイ 🫣 →
 0〜3秒を書き出す（音のクリップが無くても）→ 取り消しで最初と同じ。
 """
@@ -156,7 +156,9 @@ with sync_playwright() as p:
         _, r2 = http('POST', '/api/new_project', {'parent': str(np_parent), 'id': 'np_one'}, token)
         _, r3 = http('POST', '/api/new_project', {'parent': str(np_parent), 'id': 'np_odd', 'width': 641, 'height': 361}, token)
         _, r4 = http('POST', '/api/new_project', {'parent': 'relative/path', 'id': 'np_rel'}, token)
-        check(r2.get('ok') is False and '中身' in r2.get('error', '') and r3.get('ok') is False and not (np_parent / 'np_odd').exists() and r4.get('ok') is False,
+        check(r2.get('ok') is False and str(made) in r2.get('error', '')
+              and json.loads((made / 'np_one.cut.json').read_text(encoding='utf-8')) == ntl
+              and r3.get('ok') is False and not (np_parent / 'np_odd').exists() and r4.get('ok') is False,
               f"新規：もう中身があるフォルダ・奇数の大きさ・絶対パスでない場所は断る（{r2.get('error', '')[:30]}／{r3.get('error', '')[:30]}／{r4.get('error', '')[:30]}）")
         check(json.loads(tlf.read_text(encoding='utf-8')) == saved(pg) and pg.evaluate('window.MITTLER_EDITOR.file') == tlf.name, '新規：今開いている作品はそのまま')
         # Esc で閉じる・後ろのタイムラインのキーに効かない

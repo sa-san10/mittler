@@ -276,7 +276,6 @@ def _video(a, eng):
 
     # 区間ごとに別のプロセス。2秒ごとに進み具合（PROGRESS 描いたコマ 全部）を出す。<出力>.cancel ができたら止める（編集画面の「止める」）
     cancel = Path(str(out) + '.cancel')
-    cancel.unlink(missing_ok=True)  # 前に止めたときの印が残っていたら外す
     prepare(eng, f0, f1, step, cancel)  # Blender の 3D：区間に分ける前に、範囲のコマをまとめて描いてためる（区間は読むだけ）
     procs, logs = [], []
     a.tmp_logs = logs
@@ -534,7 +533,11 @@ def main():
     ap.add_argument('--first', type=int)                         # bake-part：描く最初と最後のコマ（どちらも入れる）
     ap.add_argument('--last', type=int)
     ap.add_argument('--stdin', action='store_true')              # 常駐ワーカーモード（segment / bake-part）
+    ap.add_argument('--cancel-ready', action='store_true', help=argparse.SUPPRESS)
     a = ap.parse_args()
+    # 編集画面ではサーバーが描画中にする前に前回の印を消す。起動中の停止要求は残す。
+    if a.mode in ('video', 'master') and a.out and not a.cancel_ready and not a.check:
+        Path(str(Path(a.out).resolve()) + '.cancel').unlink(missing_ok=True)
     if a.blender:
         os.environ['MITTLER_BLENDER'] = a.blender
     if a.mode == 'master':

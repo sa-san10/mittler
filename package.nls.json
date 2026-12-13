@@ -5,6 +5,7 @@
   "command.openInBrowserUrl": "Mittler: Copy Editor URL",
   "command.reopenAsText": "Mittler: Open as JSON",
   "command.newProject": "Mittler: New Project",
+  "command.initProjectHere": "Mittler: Create Project Here",
   "command.setup": "Mittler: Setup",
   "welcome.explorer": "Start a Mittler (video editor) project:\n[Mittler: New Project](command:mittler.newProject)",
   "config.language.description": "Editor UI language (en = English, ja = Japanese). You can also change it from the toggle at the right end of the editor's top bar, which updates this setting. Command names and setting descriptions follow VS Code's display language.",

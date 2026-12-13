@@ -229,7 +229,7 @@ console.log(JSON.stringify(out));
     check(s['local'] == {'python': 'NEW_PY', 'ffmpegDir': 'OLD_FF'} and s['voicevoxUrl'] == 'http://old' and s['master']['scale'] == 3 and s['master']['fps'] == 30
           and s['master']['outHeight'] == '' and s['presetsDir'] == '',
           f"VS Code の設定（extension.js の settingsNow）：claudeCut.* が効く・両方あれば mittler.*・どちらも無ければ空（{json.dumps(s, ensure_ascii=False)}）")
-    names = ['newProject', 'openInBrowserUrl', 'reopenAsText', 'setup', 'timeline']  # setup：初期設定（2026-11-13）
+    names = ['initProjectHere', 'newProject', 'openInBrowserUrl', 'reopenAsText', 'setup', 'timeline']
     act = o['activate']
     check(act['ids'] == sorted(f'{p}.{n}' for p in ('mittler', 'claudeCut') for n in names) and act['refused'] == 2 * len(names) and not act['threw'],
           f"拡張の登録（extension.js の activate）：新しい ID mittler.* と古い ID claudeCut.* の両方・2回呼ばれても落ちない（{len(act['ids'])} 個・断られた {act['refused']}・{act['threw'] or '例外なし'}）")

@@ -162,7 +162,8 @@ try:
 finally:
     tlf.write_bytes(orig)
 out = proj / 'output' / 'smoke_cut.mp4'
-if out.exists():
+check(out.is_file(), '書き出した MP4 がある')
+if out.is_file():
     r = subprocess.run(['ffmpeg', '-v', 'info', '-i', str(out), '-af', 'volumedetect', '-vn', '-f', 'null', '-'], capture_output=True, text=True, encoding='utf-8', errors='replace').stderr
     m = re.search(r'mean_volume: (-?[\d.]+) dB', r); mv = float(m.group(1)) if m else -999
     check(mv > -40, f'書き出した動画に動画の音が入っている（平均 {mv} dB）')

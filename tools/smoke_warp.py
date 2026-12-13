@@ -1,6 +1,6 @@
 """映像クリップの速さ・🎵 音ハメ（editor/warp.js・pyengine/mittler/onbeat.py）の動作確認（ヘッドレス、localhost だけ）。試し用の作品で流す。
   <Playwright の python> -X utf8 tools\\smoke_warp.py <URL> --timeline <作品>\\<名前>.cut.json --clip <映像クリップの id> [--shot 画像]
-作品には映像クリップ1本（動いている人の動画）とビートのメタデータが要る。終わったらタイムラインを最初に戻す。
+作品には映像クリップ1本（動きの変化がはっきりした動画）とビートのメタデータが要る。終わったらタイムラインを最初に戻す。
 確かめること：速さの欄 → タイムラインのバッジ／音ハメ（自動）→ 点・アクセント・拍との組がタイムラインに入り、速さの線が出る
 → 描画エンジンの絵が「点が決める動画の秒」のコマと一致する（ffmpeg で取り出したコマといちばん近い）
 → 点のドラッグ・ダブルクリックで足す・右クリックで消す → 頭を切っても映る絵が動かない → 一定の速さに戻す。
@@ -60,13 +60,14 @@ def frame(pg, t):
 
 
 def src_frames(path, fps, idx, W, H):
-    out = {}
-    for i in idx:
-        raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', f'{i / fps:.4f}', '-i', str(path), '-vf', f'scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}',
-                              '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], capture_output=True).stdout
-        if len(raw) == W * H * 3:
-            out[i] = np.frombuffer(raw, np.uint8).reshape(H, W, 3).astype(np.float32)
-    return out
+    # Decode on the project frame grid. Seeking to rounded seconds can skip one frame.
+    lo, hi = max(0, min(idx)), max(idx)
+    vf = (f'scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},'
+          f'fps={fps},trim=start_frame={lo}:end_frame={hi + 1}')
+    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(path), '-vf', vf, '-fps_mode', 'passthrough',
+                          '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdout=subprocess.PIPE, check=True).stdout
+    frames = np.frombuffer(raw, np.uint8).reshape(-1, H, W, 3)
+    return {lo + i: frame.astype(np.float32) for i, frame in enumerate(frames)}
 
 
 try:
@@ -87,7 +88,7 @@ try:
         pg.fill('#sel [data-k="speed"]', '1'); pg.press('#sel [data-k="speed"]', 'Enter')
         c = wait_file(lambda c: 'speed' not in c); check('speed' not in c, '速さ 1 に戻すと speed が消える')
         settled(pg)
-        T = c0['start'] + c0['dur'] * 0.55
+        T = round((c0['start'] + c0['dur'] * 0.55) * fps) / fps
         before = frame(pg, T)
         # 音ハメ（自動）
         t0 = time.time(); pg.click('#sel [data-act="auto"]')

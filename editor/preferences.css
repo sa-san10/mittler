@@ -1,0 +1,68 @@
+/* Settings use the editor theme. The routing list stays aligned with the media lanes. */
+#prefs {
+  width:min(1000px,96vw); height:min(744px,92vh); max-width:96vw; max-height:94vh;
+  padding:0; background:var(--bg); color:var(--text); border:1px solid var(--line2);
+  border-radius:var(--r3); box-shadow:0 16px 60px var(--shadow); font:inherit;
+}
+#prefs::backdrop { background:var(--shadow) }
+#prefs[open] { display:grid; grid-template-columns:192px minmax(0,1fr); grid-template-rows:1fr auto; overflow:hidden }
+#prefs nav { background:var(--panel); padding:22px 10px 12px; border-right:1px solid var(--line); overflow:auto; grid-row:1/3 }
+#prefs h2,#prefs h3 { color:var(--strong); font-size:18px; font-weight:600; margin:0; line-height:1.4 }
+#prefs h2 { padding:0 12px 20px }
+#prefs nav button { display:flex; width:100%; justify-content:start; align-items:center; gap:10px; padding:0 12px; height:35px; margin:2px 0; background:transparent; color:var(--text); border:0 }
+#prefs nav button:hover { background:var(--hover) }
+#prefs nav button[aria-current=true] { background:var(--sel); color:var(--sel-fg); box-shadow:inset 3px 0 var(--focus) }
+#prefs nav hr { margin:14px 9px; border:0; border-top:1px solid var(--line) }
+#prefs .pf-main { overflow:auto; min-height:0; padding:22px 26px 26px; scrollbar-gutter:stable }
+#prefs .pf-recovery { grid-area:1/1/-1/-1; align-self:center; justify-self:center; width:min(100%,560px); max-height:100%; box-sizing:border-box }
+#prefs .pf-recovery h2 { padding-left:0 }
+#prefs .pf-recovery textarea { margin-top:14px; height:160px; user-select:text }
+#prefs .pf-head,#prefs footer,#prefs .pf-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+#prefs .pf-head h3,#prefs .pf-message { flex:1; min-width:100px }
+#prefs button { height:29px; padding-inline:11px; gap:6px; display:inline-flex; align-items:center; justify-content:center }
+#prefs p,#prefs small { color:var(--dim); line-height:1.6; font-size:var(--fs-s); margin:7px 0 14px; white-space:normal }
+#prefs h4 { margin:20px 0 6px; font-size:var(--fs); color:var(--strong); font-weight:600 }
+#prefs footer { border-top:1px solid var(--line); padding:12px 22px; background:var(--raised) }
+#prefs .pf-message { white-space:normal; overflow-wrap:anywhere; font-size:var(--fs-s); color:var(--ok) }
+#prefs .pf-message.bad { color:var(--bad) }
+#prefs .pf-row { display:grid; grid-template-columns:minmax(116px,36%) minmax(0,1fr); align-items:center; gap:12px; min-height:48px; padding:7px 0; border-bottom:1px solid var(--line) }
+#prefs .pf-row small { display:block; margin:2px 0 0; word-break:break-word; font-size:var(--fs-xs) }
+#prefs .pf-row input:not([type=checkbox]),#prefs .pf-row select,#prefs textarea { width:100%; min-width:0; min-height:30px; padding:5px 8px; font:inherit; box-sizing:border-box }
+#prefs .pf-row input[type=checkbox] { justify-self:start; height:16px; width:16px; margin:0; accent-color:var(--btn) }
+#prefs textarea { line-height:1.55; resize:vertical; min-height:100px }
+#prefs .pf-stack { display:block; margin-top:14px }
+#prefs .pf-stack textarea { display:block; margin-top:6px }
+#prefs .pf-route { display:grid; align-items:center; grid-template-columns:minmax(120px,1.45fr) minmax(74px,.82fr) minmax(110px,1.2fr) minmax(100px,1fr) 70px; gap:10px; border-bottom:1px solid var(--line); padding:7px 0; min-height:43px }
+#prefs .pf-route>span { min-width:0; overflow-wrap:anywhere; white-space:normal; line-height:1.45 }
+#prefs .pf-route>span:first-child { font-weight:600; color:var(--strong); display:flex; gap:9px; align-items:center }
+#prefs .pf-route .ic { color:var(--dim) }
+#prefs .pf-route.pf-cols { font-size:var(--fs-s); color:var(--dim); min-height:27px; padding-bottom:3px }
+#prefs .pf-route.pf-cols span { font-weight:400; color:inherit }
+#prefs .pf-route button { padding:0 5px; height:26px; font-size:var(--fs-s) }
+#prefs .pf-state { font-size:var(--fs-s); display:flex; gap:7px; align-items:center }
+#prefs .pf-state::before { content:''; width:7px; height:7px; border-radius:50%; background:var(--faint); flex:none }
+#prefs .pf-state[data-tone=ok]::before { background:var(--ok) }
+#prefs .pf-state[data-tone=info]::before { background:var(--info) }
+#prefs .pf-state[data-tone=warn]::before { background:var(--warn) }
+#prefs .pf-example { margin:16px 0; padding:10px 14px; background:var(--panel); border-left:3px solid var(--focus); line-height:1.6; overflow-wrap:anywhere; white-space:pre-wrap; user-select:text }
+#prefs .pf-delete { color:var(--bad); margin-right:auto }
+#prefs .pf-actions { margin-top:16px }
+#prefs .pf-sub { font-size:var(--fs-s); color:var(--dim) }
+#prefs .pf-note { color:var(--warn) }
+#prefs .pf-main :focus-visible { outline:1px solid var(--focus); outline-offset:2px }
+@media (max-width:925px) {
+  #prefs[open] { grid-template-columns:1fr; grid-template-rows:auto minmax(0,1fr) auto }
+  #prefs nav { display:flex; grid-row:auto; padding:7px; gap:5px; align-items:center; border-bottom:1px solid var(--line); flex-wrap:wrap }
+  #prefs nav h2 { padding:0 7px; font-size:14px }
+  #prefs nav hr,#prefs nav .ic { display:none }
+  #prefs nav button { width:auto; padding-inline:8px; height:29px }
+  #prefs .pf-main { padding:15px; scrollbar-gutter:auto }
+}
+@media (max-width:650px) {
+  #prefs .pf-route { grid-template-columns:minmax(0,1fr) minmax(0,1fr) 64px; gap:4px 8px }
+  #prefs .pf-route .pf-sub { grid-column:1; grid-row:2 }
+  #prefs .pf-route button { grid-column:3; grid-row:1/3 }
+  #prefs .pf-route.pf-cols { display:none }
+  #prefs .pf-row { grid-template-columns:1fr; gap:5px }
+  #prefs footer { padding:8px }
+}

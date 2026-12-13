@@ -181,35 +181,54 @@ def main():
     r = stills(py, tl, '0.5', out / 'before', env=dict(nogl, **nobl))
     check(r.returncode == 0, '3D のエフェクトがかかっていない時刻は、GL・Blender が無くても描ける' + ('' if r.returncode == 0 else ' ' + r.stderr[-300:]))
     r = stills(py, tl, '1.5', out / 'nogl', env=dict(nogl, **nobl))
-    gl_off = json.loads((ROOT / 'editor' / 'i18n' / 'ja.json').read_text(encoding='utf-8'))['gl3d.off'].split('：')[0]  # 止まるときの文の頭は辞書から（言い回しを直しても、この確かめを直さなくて済むように）
+    ja = json.loads((ROOT / 'editor' / 'i18n' / 'ja.json').read_text(encoding='utf-8'))
+    gl_off = ja['gl3d.off'].split('：')[0]
     check(r.returncode != 0 and gl_off in r.stderr, 'GL が使えないと、3D のエフェクトの時刻は理由つきで止まる' + ('' if r.returncode else '（描けてしまった）'))
     if a.blender:
         r = stills(py, tl, '2.5', out / 'nobl', env=nobl)
-        check(r.returncode != 0 and 'Blender が見つからない' in r.stderr, 'Blender が無いと、Blender の時刻は「Blender が見つからない」で止まる')
+        missing = ja['bl.noBlender'].format(where=nobl['MITTLER_BLENDER'])
+        check(r.returncode != 0 and missing in r.stderr, 'Blender が無いと、静止画は指定した場所を示して止まる')
         r = run([py, '-X', 'utf8', '-B', '-m', 'mittler', 'video', tl, out / 'nobl.mp4', '--jobs', '2', '--from', '2', '--to', '2.5'], env=nobl)
-        check(r.returncode != 0 and 'Blender が見つからない' in (r.stderr + r.stdout), 'Blender が無いと、書き出しも理由つきで止まる')
+        check(r.returncode != 0 and missing in (r.stderr + r.stdout), 'Blender が無いと、書き出しも理由つきで止まる')
 
     # ---- GL があるとき
     if a.require_gl:
         at = '1.0,1.5,2.0,2.9'
-        r1 = stills(py, tl, at, out / 'g1', env=nobl if not a.blender else None)
-        r2 = stills(py, tl, at, out / 'g2', env=nobl if not a.blender else None)
+        gl_env = {'MITTLER_BLENDER': a.blender} if a.blender else nobl
+        r1 = stills(py, tl, at, out / 'g1', env=gl_env)
+        r2 = stills(py, tl, at, out / 'g2', env=gl_env)
         ok = r1.returncode == 0 and r2.returncode == 0
         check(ok, 'GL：3D のエフェクトの静止画が描ける' + ('' if ok else ' ' + (r1.stderr + r2.stderr)[-400:]))
         if ok:
-            same = all(sha(p) == sha(out / 'g2' / p.name) for p in (out / 'g1').glob('*.png'))
+            same = all(sha(out / 'g1' / f'still_{t:07.3f}.png') == sha(out / 'g2' / f'still_{t:07.3f}.png')
+                       for t in map(float, at.split(',')))
             check(same, 'GL：同じ時刻の静止画が 2 回とも同じ（4 時刻）')
+            # 同じ GL コンテキストで繰り返すと、床の映り込みが数画素だけ変わることがあった。
+            code = """import sys
+from mittler.engine import Engine
+from PIL import Image
+eng = Engine(sys.argv[1])
+try:
+    ref = Image.open(sys.argv[2]).convert('RGB').tobytes()
+    for i in range(24):
+        if eng.render(1.5).tobytes() != ref:
+            sys.exit(f'frame mismatch on iteration {i + 1}')
+finally:
+    eng.close()
+"""
+            r = run([py, '-X', 'utf8', '-B', '-c', code, tl, out / 'g1' / 'still_001.500.png'], env=gl_env)
+            check(r.returncode == 0, 'GL：映り込みを含む同じコマを 24 回描いて静止画と一致' + r.stderr[-200:])
             r = stills(py, tl, '1.5', out / 'd1', extra=['--draft']); r2 = stills(py, tl, '1.5', out / 'd2', extra=['--draft'])
             check(r.returncode == 0 and r2.returncode == 0 and sha(out / 'd1' / 'still_001.500.png') == sha(out / 'd2' / 'still_001.500.png'), 'GL：ドラフトでも 2 回とも同じ')
-            if True:  # 書き出しと静止画（1〜2 秒。Blender のクリップは 2 秒から＝かからない。Blender は下で）
-                vids = {}
-                for j in (1, 3):
-                    r = run([py, '-X', 'utf8', '-B', '-m', 'mittler', 'video', tl, out / f'g_j{j}.mp4', '--jobs', str(j), '--from', '1', '--to', '2'], env=nobl)
-                    check(r.returncode == 0, f'GL：書き出し（並列 {j}）' + ('' if r.returncode == 0 else ' ' + (r.stderr + r.stdout)[-400:]))
-                    vids[j] = framemd5(out / f'g_j{j}.mp4') if r.returncode == 0 else []
-                check(vids[1] and vids[1] == vids[3], f'GL：並列 1 と 3 の書き出しのコマが同じ（{len(vids[1])} コマ）')
-                if vids[1]:
-                    check(png_md5(out / 'g1' / 'still_001.500.png') == vids[1][15], 'GL：静止画（1.5 秒）と書き出しの同じコマが同じ')
+            # 書き出しと静止画（1〜2 秒。Blender のクリップは 2 秒から＝かからない。Blender は下で）
+            vids = {}
+            for j in (1, 3):
+                r = run([py, '-X', 'utf8', '-B', '-m', 'mittler', 'video', tl, out / f'g_j{j}.mp4', '--jobs', str(j), '--from', '1', '--to', '2'], env=nobl)
+                check(r.returncode == 0, f'GL：書き出し（並列 {j}）' + ('' if r.returncode == 0 else ' ' + (r.stderr + r.stdout)[-400:]))
+                vids[j] = framemd5(out / f'g_j{j}.mp4') if r.returncode == 0 else []
+            check(vids[1] and vids[1] == vids[3], f'GL：並列 1 と 3 の書き出しのコマが同じ（{len(vids[1])} コマ）')
+            if vids[1]:
+                check(png_md5(out / 'g1' / 'still_001.500.png') == vids[1][15], 'GL：静止画（1.5 秒）と書き出しの同じコマが同じ')
 
     # ---- Blender があるとき
     if a.blender:

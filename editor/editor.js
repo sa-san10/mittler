@@ -75,6 +75,7 @@ function saveNow() {
 // ---------- 読み込み ----------
 async function loadTimeline() {
   const r = await fetch('/api/timeline', { cache: 'no-store' }); const j = await r.json();
+  S.proxyStale = !!j.proxyStale;
   S.tl = j.timeline; S.file = j.file; $('file').textContent = S.tl.name || j.file; $('file').title = $t('file.title', { name: S.tl.name || '', file: j.file });
   $('proxy').hidden = false;
   const src = proxySrc();
@@ -150,7 +151,7 @@ function requestExact() {
         const ms = r.headers.get('x-mittler-ms'); const blob = await r.blob();
         if (id !== S.reqId || S.playing || snapFrame(S.t) !== t) return;
         if (S.exactUrl) URL.revokeObjectURL(S.exactUrl);
-        S.exactUrl = URL.createObjectURL(blob); S.exactT = t; S.shownVer = ver;
+        S.exactUrl = URL.createObjectURL(blob); S.exactT = t; S.exactKey = null; S.shownVer = ver;
         const img = $('frameImg'); img.src = S.exactUrl; img.hidden = false;
         showSrc(r.headers.get('x-mittler-cache') === 'disk' ? $L('src.cached', { sec: (ms / 1000).toFixed(1) })  // ディスクにためた絵（書き出し・前に描いたコマ。fcache）
           : S.pvScale < 1 ? $L('src.currentScaled', { sec: (ms / 1000).toFixed(1), k: Math.round(1 / S.pvScale) }) : $L('src.current', { sec: (ms / 1000).toFixed(1) }));
@@ -161,13 +162,13 @@ function requestExact() {
     }, 80);
   };
   if (cKey) {
-    const u = `/api/cframe?k=${cKey}&token=${TOKEN}`;
+    const u = MITTLER_CACHE.url(cKey);
     const im = new Image();
     im.onload = () => {
       if (id !== S.reqId || S.playing || snapFrame(S.t) !== t) return;
       if (S.exactUrl) { URL.revokeObjectURL(S.exactUrl); S.exactUrl = null; }
       const img = $('frameImg'); img.src = u; img.hidden = false;
-      S.exactT = t; S.shownVer = ver;
+      S.exactT = t; S.exactKey = cKey; S.shownVer = ver;
       showSrc($L('src.cached', { sec: '0.0' }));
       showRenderErr(null);
       if (statusIs('st.renderError', 'st.renderNoConn', 'st.renderer')) setStatus('');
@@ -214,7 +215,7 @@ async function fetchFrame(t) {
   const ctl = S.playCtl = new AbortController();
   try {
     const r = await api(`/api/frame?t=${t}&q=70&live=1&scale=${S.pvScale}`, { cache: 'no-store', signal: ctl.signal }); if (!r.ok) return;
-    const blob = await r.blob(); if (!S.playing) return;
+    const blob = await r.blob(); if (!S.playing || S.playCtl !== ctl) return;
     if (S.exactUrl) URL.revokeObjectURL(S.exactUrl);
     S.exactUrl = URL.createObjectURL(blob); const img = $('frameImg'); img.src = S.exactUrl; img.hidden = false;
   } catch (e) { }
@@ -235,6 +236,12 @@ function bindProxy(el) {
 }
 bindProxy($('proxy'));
 function invalidateExact() { S.exactT = null; if (!S.playing) requestExact(); }
+// 編集前の先読み・描画待ち・音声予約を破棄し、同じ再生位置から最新の絵と音で続ける。
+function refreshPreview() {
+  if (!S.playing) { invalidateExact(); return; }
+  setPlaying(false);
+  if (S.t < dur()) setPlaying(true);
+}
 // 再生用の動画の URL。読み直したあとは印（?r=）を付ける：ブラウザは動画の中身を URL ごとに覚えていて、同じ URL では前に読めなかった中身を使い続けた
 function proxySrc() { return S.tl.preview && S.tl.preview.proxy ? projUrl(S.tl.preview.proxy) + (S.proxyBust ? '?r=' + S.proxyBust : '') : ''; }
 // 再生用の動画を新しく読み直す（前に読めなかった中身・途中の中身を使わせない）
@@ -250,6 +257,8 @@ function proxyName() { return base(S.tl.preview && S.tl.preview.proxy).replace(/
 // プレビューの左上の札（今の絵がどこから来たか）。s は文字列か $L（言葉を切り替えたら訳し直す）
 function showSrc(s) { S.srcMsg = s; $('srcTag').textContent = String(s); }
 function setPlaying(on) {
+  cancelAnimationFrame(S.playRaf);
+  const gen = S.playGen = (S.playGen || 0) + 1;
   S.playing = on; $('play').innerHTML = MITTLER_ICON(on ? 'pause' : 'play');
   let v = $('proxy');
   const ownAudio = window.MITTLER_AUDIO && window.MITTLER_AUDIO.has();  // 音のトラックがあれば、書き出し版の音は消して、トラックの音を鳴らす
@@ -260,18 +269,20 @@ function setPlaying(on) {
     if (S.t >= dur()) S.t = 0;
     // 再生用の動画が使えない（読めない・再生を断られた・止まったまま）ときは、動画なしで時計で進める（絵は描画サーバーの描画を追いかける）
     // 前に読めなかった再生用の動画は、再生のたびに読み直す（作っている途中のファイルを読んで error 4 になると、同じ名前のままでは二度と読み直さなかった）
-    if (v.src && v.error) { reloadProxy(`前は error ${v.error.code}`); v = $('proxy'); v.muted = !!ownAudio; }  // 要素ごと作り直すので、取り直す
+    if (!S.proxyStale && v.src && v.error) { reloadProxy(`前は error ${v.error.code}`); v = $('proxy'); v.muted = !!ownAudio; }  // 要素ごと作り直すので、取り直す
     S.clock = { t0: S.t, at: performance.now() }; S.noProxy = !v.src || !!v.error; S.clockMode = false;
-    // ためた絵で流す（editor/cacheplay.js）：再生位置から先がだいたいためてあり、音のトラックがあるとき。書き出し版の動画（直す前の絵かもしれない）より今のタイムライン
-    S.cachePlay = !!(ownAudio && window.MITTLER_CACHE && MITTLER_CACHE.canPlay(S.t));
-    if (S.cachePlay) {
-      S.noProxy = true; S.clockMode = true; v.pause(); $('gradeCv').hidden = true; showSrc($L('src.cachePlay'));
+    // 音をトラックから鳴らせるとき、または書き出し版が古いときは今のタイムラインの絵を優先する。
+    S.cachePlay = !!((ownAudio || S.proxyStale) && window.MITTLER_CACHE && MITTLER_CACHE.canPlay(S.t));
+    if (S.cachePlay || S.proxyStale) {
+      S.noProxy = true; S.clockMode = true; v.pause(); $('gradeCv').hidden = true;
+      showSrc($L(S.cachePlay ? 'src.cachePlay' : 'src.noProxy'));
     } else if (!S.noProxy) {
       $('frameImg').hidden = true; $('gradeCv').hidden = true; showSrc(ownAudio ? $L('src.proxyAudio', { name: proxyName() }) : $L('src.proxy', { name: proxyName() }));
       v.currentTime = S.t;
       v.play().catch(err => {
+        if (S.playGen !== gen) return;
         // 読み直した直後の再生は AbortError で断られることがある（読み込みが再生の頼みを取り消す）：読めたら再生し直す。読めなければ下の見張りが 8 秒であきらめる
-        if (err.name === 'AbortError' && performance.now() - (S.proxyReloaded || 0) < 3000) { v.addEventListener('canplay', () => { if (S.playing && !S.noProxy) v.play().catch(() => { }); }, { once: true }); return; }
+        if (err.name === 'AbortError' && performance.now() - (S.proxyReloaded || 0) < 3000) { v.addEventListener('canplay', () => { if (S.playGen === gen && S.playing && !S.noProxy) v.play().catch(() => { }); }, { once: true }); return; }
         clog('動画の再生を断られた: ' + err.name + ' ' + err.message); proxyFail($L('pf.refused', { err: err.name }));
       });
       // まだ読み込み中（readyState が 2 未満）なら、最大 8 秒待つ（すぐリアルタイム描画に落とさない）
@@ -288,18 +299,18 @@ function setPlaying(on) {
     } else proxyFail(v.error ? $L('pf.unreadable', { code: v.error.code }) : $L('pf.none'));
     if (S.cachePlay) {
       // ためた絵で流すときは、最初の絵と再生位置の音声を読み込んでから時計と音を動かす（最大 1.5 秒）
-      const gen = S.playGen = (S.playGen || 0) + 1, t0 = S.t;
+      const t0 = S.t;
       MITTLER_CACHE.show(t0);
       Promise.all([MITTLER_CACHE.prime(t0), ownAudio && MITTLER_AUDIO.prime ? MITTLER_AUDIO.prime(t0, 400) : Promise.resolve()]).then(() => {
         if (!S.playing || !S.cachePlay || S.playGen !== gen) return;  // 待っている間に止めた・もう一度押した
         S.clock = { t0, at: performance.now() };
         if (ownAudio) window.MITTLER_AUDIO.start(t0);
-        requestAnimationFrame(tick);
+        S.playRaf = requestAnimationFrame(tick);
       });
       return;
     }
     if (ownAudio) window.MITTLER_AUDIO.start(S.t);
-    requestAnimationFrame(tick);
+    S.playRaf = requestAnimationFrame(tick);
   }
   else { S.cachePlay = false; if (window.MITTLER_CACHE) MITTLER_CACHE.stopPlay(); clearTimeout(S.proxyWatch); v.pause(); if (window.MITTLER_AUDIO) window.MITTLER_AUDIO.stop(); if (statusIs('st.proxyFail', 'st.proxyLoading')) setStatus(''); S.t = snapFrame(S.noProxy ? S.t : (v.currentTime || S.t)); S.noProxy = false; S.exactT = null; draw(); pumpThumbsUi(); }
 }
@@ -318,10 +329,11 @@ function tick() {
   if (S.noProxy) {  // 時計で進めて、描けたコマを出す（同時に頼むのは1枚だけ）
     S.t = Math.min(dur(), S.clock.t0 + (performance.now() - S.clock.at) / 1000);
     const cached = S.cachePlay && MITTLER_CACHE.show(snapFrame(S.t));  // ためた絵（無いコマは下で描画サーバーに頼む）
+    if (cached && S.playCtl) { S.playCtl.abort(); S.playCtl = null; }
     if (!cached && !S.fetching) { S.fetching = true; fetchFrame(snapFrame(S.t)).finally(() => { S.fetching = false; }); }
   } else S.t = v.currentTime;
   if ((!S.noProxy && v.ended) || S.t >= dur()) { setPlaying(false); return; }
-  draw(); followPlayhead(); requestAnimationFrame(tick);
+  draw(); followPlayhead(); S.playRaf = requestAnimationFrame(tick);
 }
 function followPlayhead() { const wr = $('lanesWrap'), x = S.t * S.pps; if (x < wr.scrollLeft || x > wr.scrollLeft + wr.clientWidth - 40) wr.scrollLeft = Math.max(0, x - 80); }
 
@@ -625,7 +637,10 @@ function scheduleSave(delay = 350) {
     S.saveTimer = null; const body = JSON.stringify(S.tl);
     let why = '';
     S.saving = api('/api/timeline', { method: 'PUT', body, headers: { 'Content-Type': 'application/json' } })
-      .then(async r => { if (!r.ok) why = `HTTP ${r.status} ${(await r.text().catch(() => '')).slice(0, 200)}`; }, e => { why = $L('save.noConn', { err: e.message || e }); });
+      .then(async r => {
+        if (!r.ok) why = `HTTP ${r.status} ${(await r.text().catch(() => '')).slice(0, 200)}`;
+        else S.proxyStale = !!(await r.json()).proxyStale;
+      }).catch(e => { why = $L('save.noConn', { err: e.message || e }); });
     await S.saving; S.saving = null;
     if (why) {
       S.saveFails = (S.saveFails || 0) + 1;
@@ -639,7 +654,7 @@ function scheduleSave(delay = 350) {
     if (S.saveFails && window.MITTLER_NOTIFY) { MITTLER_NOTIFY.close('save'); MITTLER_NOTIFY($L('toast.saveRecovered'), 'ok', { key: 'save-ok', ms: 6000 }); }
     S.lastSaved = body; S.saveFails = 0;
     if (S.saveTimer) return;  // 待っているあいだにまた直された：次の保存のあとで描く
-    S.ver++; if (S.status.level !== 'act' && !statusIs('st.extUndo', 'st.extRedo')) setStatus($L('st.saved'), 'ok'); invalidateExact();  // 押せる知らせ（▶ ここを押すと…。cutmeta.js）と、外の直しを取り消した知らせは消さない  // 保存が終わってから描き直す（描画サーバーは中身が変わったタイムラインを読み直す）
+    S.ver++; if (S.status.level !== 'act' && !statusIs('st.extUndo', 'st.extRedo')) setStatus($L('st.saved'), 'ok'); refreshPreview();  // 押せる知らせ（▶ ここを押すと…。cutmeta.js）と、外の直しを取り消した知らせは消さない
   }, delay);
 }
 // 今の直しがタイムラインのファイルに保存されてから fn を呼ぶ（届いたもの（🎬 のテイク・🔬 の解析・🎵 の曲）に「取り込んだ」の印を付けるのは保存のあと。
@@ -1390,6 +1405,7 @@ $('toEnd').addEventListener('click', () => { seek(dur()); const wr = $('lanesWra
 $('undo').addEventListener('click', undo);
 $('redo').addEventListener('click', redo);
 window.addEventListener('keydown', e => {
+  if ($('prefs')?.open) return;
   // Ctrl+S：保存は自動だが、押したら「何も起きない」にしない（前は VS Code やブラウザに素通しで、何も出なかった）。
   // 待っている保存があればすぐ流す。欄に打っている途中なら、欄から抜けて（＝その値を入れて）から。コードの窓の Ctrl+S（コードの保存）はそちらの決まりのまま
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's' && e.target.id !== 'codeText') {
@@ -1427,32 +1443,56 @@ window.addEventListener('resize', () => { fitScreen(); if (S.tl) { if (S.pps < f
 // 変更通知：タイムライン（自分の保存でなければ読み直す）・エフェクトのコード・スクリプト・素材
 function listen() {
   const es = new EventSource('/api/events');
+  let timelineRequest = 0;
   es.addEventListener('change', async ev => {
     const kinds = JSON.parse(ev.data).kinds;
+    if (kinds.includes('connectors')) window.MITTLER_STATE?.refresh();
     let redraw = kinds.includes('effect');
-    if (kinds.includes('timeline') && !S.saveTimer && !S.saving) {
-      const e0 = S.edits;
+    if ((kinds.includes('timeline') || kinds.includes('proxy')) && !S.saveTimer && !S.saving) {
+      const e0 = S.edits, request = ++timelineRequest;
       const r = await fetch('/api/timeline', { cache: 'no-store' }); const j = await r.json();
       // 読んでいるあいだに画面で直していたら、読んだ中身（古い）で上書きしない（自分の保存の通知はあとで届く）
-      if (S.edits === e0 && !S.saveTimer && !S.saving && JSON.stringify(j.timeline) !== JSON.stringify(S.tl)) {  // 外（Claude Code など）で直された
+      const current = request === timelineRequest && S.edits === e0 && !S.saveTimer && !S.saving;
+      if (current) S.proxyStale = !!j.proxyStale;
+      if (current && JSON.stringify(j.timeline) !== JSON.stringify(S.tl)) {  // 外（Claude Code など）で直された
         // 読み直す前の中身を取り消しの記録に積む（外の直しも 1 回の単位。undo）。やり直しの記録は、画面で直したときと同じく捨てる
         S.undo.push({ tl: JSON.stringify(S.tl), ext: true }); if (S.undo.length > 200) S.undo.shift(); S.redo = [];
         const prevTl = S.tl;
         S.tl = j.timeline; S.lastSaved = JSON.stringify(S.tl); if (S.sel && !findClip(S.sel)) S.sel = null;
+        if (prevTl.root !== S.tl.root) {
+          S.assetVer++;
+          window.MITTLER_CUT?.invalidateWaves();
+          window.MITTLER_AUDIO?.invalidate();
+        }
         // 再生用の動画（preview.proxy）が外で変わった（API の proxy・export）：読み込み直す
         const src = proxySrc();
         if ($('proxy').getAttribute('src') !== src) { if (src) $('proxy').setAttribute('src', src); else $('proxy').removeAttribute('src'); }
-        buildTimeline(); showSelSafe(); buildGradePanel(); buildMetaPanel(); setStatus($L('st.extReloaded'), 'ok'); redraw = true; S.ver++;
+        S.ver++; buildTimeline(); showSelSafe(); buildGradePanel(); buildMetaPanel(); setStatus($L('st.extReloaded'), 'ok'); redraw = true;
         if (window.MITTLER_FOLLOW) MITTLER_FOLLOW.onExternal(prevTl, S.tl);  // AI を追う（オートモード）：変わったクリップの真ん中へ（editor/remote.js）
       }
+      if (current && kinds.includes('proxy') && !S.proxyStale) {
+        reloadProxy('再生用の動画が更新された');
+        redraw = true;
+      }
+    }
+    if (kinds.includes('effect') || kinds.includes('proxy-dirty')) S.proxyStale = !!S.tl.preview?.proxy;
+    if (kinds.includes('cache-clear')) {
+      S.ver++; S.reqId++; S.exactT = null; S.exactKey = null;
+      clearTimeout(exactTimer); abortExact();
+      if (S.playing) redraw = true;
     }
     if (kinds.includes('effect')) { loadEffects(); S.ver++; }
+    if (kinds.includes('proxy-dirty')) {
+      window.MITTLER_CUT?.invalidateWaves();
+      window.MITTLER_AUDIO?.invalidate();
+      if (!kinds.includes('media')) buildTimeline();
+      redraw = true;
+    }
     if (kinds.includes('characters')) { await loadChars(); buildTimeline(); showSelSafe(); }
     // 絵・動画のファイルが変わった（同じ名前で上書きも）：URL の印を変えて、サムネ・テイクの絵（plan.js）・プレビューを読み直す
     if (kinds.includes('media')) { S.assetVer++; buildTimeline(); redraw = true; S.ver++; const pv = $('proxy'); if (!S.playing && pv.src && pv.error) reloadProxy('ファイルが変わった'); }  // 読めなかった再生用の動画は、ファイルが変わったら読み直す
-    if ((kinds.includes('asset') || kinds.includes('media')) && window.MITTLER_AUDIO && MITTLER_AUDIO.invalidate) MITTLER_AUDIO.invalidate();
     if (window.MITTLER_ON_CHANGE) window.MITTLER_ON_CHANGE(kinds);
-    if (redraw) invalidateExact();
+    if (redraw) refreshPreview();
   });
   // API の見える操作（tools/mittler_api.py の ui。サーバー → 編集画面）：editor/remote.js がして、/api/ui/<id>/done で答える
   es.addEventListener('ui', ev => { if (window.MITTLER_REMOTE) MITTLER_REMOTE.run(JSON.parse(ev.data)); });

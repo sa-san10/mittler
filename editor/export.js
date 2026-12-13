@@ -304,10 +304,8 @@
   function applyProxy() {
     const r = job.result; if (job.state !== 'done' || !r || !r.proxy || !job.wantProxy) return;  // wantProxy はサーバーが覚えている
     const key = `${job.started}|${r.proxy}`; if (applied === key) return; applied = key;
-    // API（tools/mittler_api.py の export）で始めた書き出しは、サーバーがタイムラインに入れた（job.proxyApplied）：読み込み直すだけ
-    if (job.proxyApplied || (S.tl.preview && S.tl.preview.proxy === r.proxy)) {  // 同じ名前の再生用の動画を作り直した：読み込み直す
-      reloadProxy('書き出し完了'); return;
-    }
+    // API からの書き出しと同名の作り直しは、サーバーの proxy 通知で読み直す。
+    if (job.proxyApplied || S.tl.preview?.proxy === r.proxy) return;
     change(() => { OPS.applyProxy(S.tl, r.proxy, X('proxyNote', { name: base(r.path) })); });
     reloadProxy('書き出し完了');
   }

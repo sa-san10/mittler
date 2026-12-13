@@ -59,12 +59,18 @@ with sync_playwright() as p:
     pg.evaluate(f"window.MITTLER_LANE_DBL(window.MITTLER_EDITOR.tl.tracks.find(t => t.id === '{sub}'), 1.0)")
     pg.fill('#sel [data-k="text"]', 'ここを直したい字幕'); pg.dispatch_event('#sel [data-k="text"]', 'change'); tl = saved(pg)
     sid = next(c['id'] for t in tl['tracks'] for c in t['clips'] if c.get('text') == 'ここを直したい字幕')
+    # 再生位置と停止画の時刻は異なることがある。JS の Math.round と同じく半コマは後ろへ。
+    frame_num = int(1.5 * first['fps'] + 0.5)
+    frame_time = frame_num / first['fps']
     pg.evaluate('window.MITTLER_EDITOR.seek(1.5)')
-    pg.wait_for_function("() => { const S = window.MITTLER_EDITOR, i = document.getElementById('frameImg'); return !i.hidden && S.exactT === 1.5 && S.shownVer === S.ver; }", timeout=240000)
-    s = state(lambda s: (s.get('selection') or {}).get('id') == sid and s.get('frame_image') and abs(s.get('frame_image_t', -1) - 1.5) < 1e-6)
+    pg.wait_for_function("""t => { const S = window.MITTLER_EDITOR, i = document.getElementById('frameImg');
+        return !i.hidden && S.exactT === t && S.shownVer === S.ver; }""", arg=frame_time, timeout=240000)
+    s = state(lambda s: (s.get('selection') or {}).get('id') == sid and s.get('frame_image')
+              and not s.get('frame_image_old') and abs(s.get('frame_image_t', -1) - frame_time) < 1e-6)
+    check(not s.get('frame_image_old') and abs(s.get('frame_image_t', -1) - frame_time) < 1e-6, '現在の時刻の停止画に更新された')
     sel = s.get('selection') or {}
     check(sel.get('id') == sid and sel.get('type') == 'subtitle' and sel.get('clip', {}).get('text') == 'ここを直したい字幕', f"state.json に選んでいるクリップ（{sel.get('id')}・{sel.get('label')}）")
-    check((s.get('time') or {}).get('t') == 1.5 and (s.get('time') or {}).get('frame') == 45 and s.get('open') is True, f"時刻 {s.get('time')}")
+    check((s.get('time') or {}).get('t') == 1.5 and (s.get('time') or {}).get('frame') == frame_num and s.get('open') is True, f"時刻 {s.get('time')}")
     kinds = sorted(c.get('kind') for c in s.get('at_time', []))
     check(kinds == ['subtitle', 'video'], f'この時刻にかかっているもの {[(c.get("track"), c.get("label")) for c in s.get("at_time", [])]}')
     img = sdir / 'current_frame.jpg'

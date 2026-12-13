@@ -206,7 +206,10 @@ def serve(timeline, port, idle=1800, hwaccel=None, ahead=None):
             return
         fs = fx_sig()
         if fs != state['fx']:
+            eng.close()
+            eng.load()  # STAGE の変更と、追加された部品を反映した依存関係で鍵を作る
             state['fx'] = fs
+            state['loads'] += 1
             drop_unkeyed()
 
     def drop_unkeyed():
@@ -394,8 +397,10 @@ def serve(timeline, port, idle=1800, hwaccel=None, ahead=None):
                                            'doc_en': str(getattr(mod, 'DOC_EN', '') or '').strip(), 'file': f'effects/{p.name}'}
                     return self.send(200, json.dumps(out, ensure_ascii=False, default=str).encode('utf-8'), 'application/json; charset=utf-8')
                 if u.path == '/flush':  # JPEG のキャッシュを捨てる（Blender の 3D のためた絵を消したあと。/api/blender/clear）
+                    bump()
                     with lock:
                         state['cache'].clear()
+                        state['kmemo'].clear()
                         eng.cache.pop('blender.frames', None)
                     return self.send(200, b'ok', 'text/plain')
                 if u.path == '/effects_lib':  # 部品の置き場（effects_lib/library.json のフォルダ）にあって、作品の effects/ にまだ無いもの（編集画面の「作品に入れる」。2026-11-13）
@@ -424,14 +429,16 @@ def serve(timeline, port, idle=1800, hwaccel=None, ahead=None):
                     out = auto(eng.dir, eng.root, json.loads(q.get('q', ['{}'])[0]))
                     return self.send(200, json.dumps(out, ensure_ascii=False).encode('utf-8'), 'application/json; charset=utf-8')
                 if u.path == '/cachemap':  # ためた絵の地図（2026-11-16）：コマごとの鍵（ためてあれば。無ければ ''）。編集画面の目盛りの印と、▶ でためた絵を流すのに使う
-                    fps = eng.fps
-                    n0 = max(0, int(round(float(q.get('from', ['0'])[0]) * fps)))
-                    n1 = int(round(min(float(q.get('to', [str(eng.duration)])[0]), eng.duration) * fps))
+                    with lock:
+                        fresh()
+                        fps = eng.fps
+                        n0 = max(0, int(round(float(q.get('from', ['0'])[0]) * fps)))
+                        n1 = int(round(min(float(q.get('to', [str(eng.duration)])[0]), eng.duration) * fps))
                     keys = []
                     n = n0
                     while n < n1:  # 200 コマずつ鍵を取る（そのあいだにプレビューの頼みが入れる）
                         with lock:
-                            fresh(quick=(n > n0))
+                            fresh(quick=True)
                             memo = state['kmemo']
                             bl = [(float(c['start']), float(c['start']) + float(c['dur'])) for c in eng.effect_clips if c.get('effect') == 'blender3d']
                             with fcache.batch(eng):

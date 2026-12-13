@@ -32,7 +32,7 @@ import numpy as np
 
 from .names import cache_root
 
-VERSION = 2        # 2：劣化なしの PNG（書き出しにも使う）＋プレビュー用の小さな JPEG（2026-11-16。1 は等倍の JPEG）
+VERSION = 3        # 3：同じトラック内の合成順・clips_of の依存先・場面の延長を区別する
 PAD = 2.0          # そのコマの前後、これだけ秒の中にかかるクリップを鍵に入れる（前後のコマを読むエフェクトのため）
 PREVIEW_W, PREVIEW_Q = 960, 85   # プレビュー用の JPEG の幅の上限と品質
 FRAMES_GB = 40     # ためる上限の既定（settings.cache.frames_gb）。FHD の PNG で 1 コマ 3〜5 MB（3 分の作品で 20〜25 GB）
@@ -112,6 +112,7 @@ class _Index:
         self.gfiles = sorted(self._files({'top': top, 'settings': settings}))
         self.gsig = _h({'v': VERSION, 'top': top, 'settings': settings, 'order': order})
         self.clips = []  # (start, end, kind, effect, cut, hash, files)
+        self.scene = []
         for tr in tracks:
             if tr.get('hidden'):
                 continue
@@ -122,9 +123,11 @@ class _Index:
                     s, d = 0.0, float('inf')
                 eff = c.get('effect') or ('subtitle' if tr.get('kind') == 'subtitle' else None)
                 self.clips.append((s, s + d, tr.get('kind'), eff, c.get('cut'), _h({'track': tr.get('id'), 'clip': c}), sorted(self._files(c))))
-        self.all_sig = _h(sorted(x[5] for x in self.clips))
+                if eng.has_scene and tr.get('kind') == 'effect' and not c.get('disabled') and eng._stage(eff) == 'scene':
+                    self.scene.append((c, self.clips[-1]))
+        self.all_sig = _h([x[5] for x in self.clips])
         self.all_files = sorted({f for x in self.clips for f in x[6]})
-        self.all_sig_nosub = _h(sorted(x[5] for x in self.clips if x[2] != 'subtitle'))
+        self.all_sig_nosub = _h([x[5] for x in self.clips if x[2] != 'subtitle'])
         self.all_files_nosub = sorted({f for x in self.clips if x[2] != 'subtitle' for f in x[6]})
         self._fx = {}
         fx = eng.dir / 'effects'
@@ -223,6 +226,10 @@ class _Index:
             i = labels.index(str(eng.cut_at(t)['label'])) if str(eng.cut_at(t)['label']) in labels else 0
             near = set(labels[max(0, i - 1):i + 2])
             sel += [x for x in self.clips if x[2] in ('video', 'plan') and x[4] is not None and str(x[4]) in near]
+        if self.scene:  # カットの最後の映像が表示され続ける場合、同じ端の scene も区間外までかかる
+            label = str(eng.cut_at(t)['label'])
+            video = eng._pick_clip(t, label)
+            sel += [x for clip, x in self.scene if eng.scene_active(clip, t, label, video)]
         wide, more, codes = False, set(), []
         effects = {x[3] for x in sel if x[3]}
         for name in sorted(effects):
@@ -239,15 +246,18 @@ class _Index:
                 more.update(names)
             if st:  # コマ止め（source_time）：映像の時刻が前に戻る
                 sel += [x for x in self.clips if x[2] in ('video', 'plan')]
-        for name in sorted(more - effects):  # clips_of で読むほかのエフェクトのクリップ（とそのコード）
-            sel += [x for x in self.clips if x[3] == name]
+        if more:  # 近くに同名のクリップがある場合も、離れた依存先を省かない
+            sel += [x for x in self.clips if x[3] in more and (not no_ass or x[2] != 'subtitle')]
+        for name in sorted(more - effects):
             if (eng.dir / 'effects' / f'{name}.py').is_file():
                 codes.append([name, self.fx(name, memo)[0]])
         if wide:
             hashes = [self.all_sig_nosub] if no_ass else [self.all_sig]
             files = self.all_files_nosub if no_ass else self.all_files
         else:
-            hashes = sorted({x[5] for x in sel})
+            # 重複した選択だけ除き、タイムライン上の相対順を保つ。範囲外への挿入は影響しない。
+            selected = {x[5] for x in sel}
+            hashes = [x[5] for x in self.clips if x[5] in selected]
             files = sorted({f for x in sel for f in x[6]})
         bl = self._blender(t)
         if bl is False:

@@ -26,7 +26,7 @@ VS Code ── extension.js ──（Webview の iframe）──▶ 編集画面
               ├─ 生成のジョブ        ─▶ work/jobs/job_*.json ─▶ ジョブ係 tools/jobs.py ─▶ アダプタ（tools/engines.json が対応表）
               ├─ 解析                ─▶ 解析用の python で pyengine/mittler/analyze.py
               └─ 状態                ─▶ 作品の .mittler/（server.json＝ポートとトークン・state.json＝編集画面の今・
-                                         env.json＝その PC の Mittler の場所・guide.md＝AI 用ガイドの写し・中継 hook.py／api.py／engine.py）
+                                         env.json＝その PC の Mittler の場所・guide.md＝AI 用ガイドの入口の写し・中継 hook.py／api.py／engine.py）
 エージェント ── ファイルを直す（*.cut.json・effects/*.py）／.mittler/api.py → tools/mittler_api.py（.mittler/server.json を読んでサーバーに頼む）
              │      └─ /api/op（タイムラインの書きかえ。editor/ops.js）・/api/tts/*・/api/export・/api/proxy・/api/ui（見える操作 → 変更通知の 'ui' → 編集画面 → /api/ui/<id>/done）
              └─ フック（python -c が .mittler/hook.py を探す）→ tools/mittler_state.py（話しかけるたびに .mittler/state.json の要約をそえる。
@@ -49,12 +49,15 @@ VS Code ── extension.js ──（Webview の iframe）──▶ 編集画面
 
 1. **タイムラインの保存**：編集画面でクリップを動かすと、`editor/editor.js` がタイムラインを更新し（コマに乗る時刻は `n / fps` にそろえる）、`PUT /api/timeline` を送信します。サーバーは一時ファイルへ書いてから置き換えます（`server/atomic.js`）。
 2. **変更通知**：サーバーがファイルの変化を検知し、変更通知（`/api/events`）を配信します。エージェントが外部からファイルを書き換えたときも同じ経路で編集画面が読み直します。
+   - 再生中の変更では、編集前の先読み画像と音声の予約を破棄し、同じ位置から再生を続けます。`editor/cacheplay.js` は編集時点と一致するキャッシュ地図だけを使います。
+   - サーバーは再生用動画のパスと、書き出し開始時のタイムライン（`preview` を除く）のハッシュを作品の `.mittler/proxy_<識別子>.json` に記録します。旧版の動画で記録がなければ初回に開いたときの内容を基準にします。タイムラインが異なる場合や、エフェクト・画像・動画の変更を検知した場合は `/api/timeline` の `proxyStale` で古い動画の再生を防ぎます。
 3. **1 コマの要求**：編集画面が停止時刻の 1 コマを `GET /api/frame?t=…` で要求し、`server/pyrender.js` が描画サーバーの `/frame` に中継します。
 4. **描画とキャッシュ**：描画サーバー（`pyengine/mittler/serve.py`）は、タイムライン・`effects/*.py`・使用中の素材が変わっていれば読み直し、`engine.py` で 1 コマを描いて JPEG で返します（先の 1 秒ぶんを先読みします）。
    - **ディスクキャッシュ**：描く前に、そのコマの鍵（`fcache.py`）の絵が作品の `work/cache/frames/` にあれば描かずに返します（`X-Mittler-Cache: disk`）。
    - **メモリキャッシュ**：保持する JPEG（`CACHE_N`）も同じ鍵で管理するため、修正した区間以外は破棄しません。`/cachemap` でコマごとの鍵（ためてあるもの）を返します。
    - **裏で描く（バックグラウンドベイク）**：オン（既定はオフ、プレビュー下の砂時計ボタンで切り替え）の場合、停止して手を離すと編集画面（`editor/cacheplay.js`）が `/api/bake` でサーバーに依頼し、`bake.py` が低優先度プロセスで再生位置から先を描いてためます。目盛りの下の緑の印がためた区間となり、ためた区間では ▶ で小さな JPEG（`/api/cframe`）を時計どおりに再生します。描いた絵は本番品質なら保存します。
 5. **書き出し**：同じ `engine.py` を区間ごとの別プロセスで並列実行します（`__main__.py` の `video`。区間は並列数より細かく分割し、空いた枠から順次処理）。そのため、停止中の 1 コマと書き出し結果は完全に同じ絵になります。
+   - 通常・マスターの書き出しでは、サーバーが前回の `.cancel` を消してから描画中に切り替えます。以降に届いた停止指示は、Python の起動時やマスターから通常描画に移るときにも保持します。
    - ためた絵（劣化なしの PNG）があるコマは描かずに再利用します（差分書き出し。`--no-cache` で全コマを描き直し）。書き出しの各区間でも、描いたコマを `work/cache/frames/` にためます。
 
 ## エンジン（`pyengine/mittler/`）
@@ -72,7 +75,7 @@ VS Code ── extension.js ──（Webview の iframe）──▶ 編集画面
 | `master.py`・`enhance.py` | マスター書き出し（アップスケール・60fps 補間・大きなキャンバスで描画）・動画 1 本の高画質化 |
 | `analyze.py`・`analyze_kinds.json` | 解析（拍・文字起こし・ボーカル分離・ポーズ・マスク・切り抜き）。種類一覧は JSON の 1 か所で管理 |
 | `helpers.py`・`lib/` | エフェクト用の共通部品（`lib/` は作者の作品から取り込んだ色・曲線の部品） |
-| `gl3d.py` | GPU 3D の土台（moderngl、2026-11-13）。GL コンテキストはプロセスに 1 つ・専用スレッドで管理。moderngl は使用時に初めて読み込み。3D エフェクト `effects_lib/common/gl_*.py` が使用 |
+| `gl3d.py` | GPU 3D の土台（moderngl、2026-11-13）。GL コンテキストはプロセスに 1 つ・専用スレッドで管理。床への映り込みを描いた後、床を重ねる前に同期します。moderngl は使用時に初めて読み込み。3D エフェクト `effects_lib/common/gl_*.py` が使用 |
 | `htmllayer.py`・`html_runtime.js` | HTML レイヤー（`effects_lib/common/html.py`）。プロセスに 1 つのヘッドレス Chromium（Playwright・専用スレッド）でクリップごとにページを開いたまま維持し、作品の `html/` と `assets/` のみを配る 127.0.0.1 のサーバー経由で、1 コマごとに `__mittlerRender(t)` を呼んで透過撮影・合成。`html_runtime.js` はページより先に読み込んで時刻と乱数を固定。ひな形は `templates/html/`（three.js は `templates/html/vendor/`） |
 | `blender.py`・`blender_runner.py`・`blender_kit.py` | Blender 3D（`effects_lib/common/blender3d.py`）。作品の `work/3d/` にキャッシュし、プレビューは下描き・書き出しは区間を描く前にまとめて描画（`__main__.py` の `prepare`）。`runner` は Blender 内の実行係、`kit` は場面スクリプト用道具（`mittler_bpy`）。ひな形は `templates/3d/` |
 | `names.py` | 環境変数・状態フォルダ・ヘッダなどの名前定義（Python 側の 1 か所） |
@@ -104,6 +107,9 @@ VS Code ── extension.js ──（Webview の iframe）──▶ 編集画面
 | `names.js` | 設定・環境変数・状態フォルダ・ヘッダ・`format` の名前定義（JS 側の 1 か所） |
 | `i18n.js` | 画面の言葉（`tr(言葉, 鍵, 値)`・鍵つき例外 `keyedError`＝内部メッセージは日本語、画面返却時に `errText` で現在の言語へ変換）。辞書は `editor/i18n/*.json`。拡張・`tools/new_project.js` も使用 |
 | `music.js`・`plan_refs.js`・`atomic.js` | Suno の曲の受け取り・動画化予定のプロンプト参照（`@import`）・ファイルのアトミック置き換え |
+| `preferences.js` | `/api/preferences`。拡張の設定宣言から型・選択肢を読み、VS Code のユーザー設定を確認後に更新 |
+| `connectors.js` | `/api/connectors`。組み込みの接続状況（`tools/connection_status.py`）と PC ごとのカスタム接続の保存・名前検索 |
+| `receivers.js` | 依頼の発行と結果の検査・コピー・配置。受け取り先の一覧は `destinations`。接続手順を実行せず、テイクの登録は組み込みと共通の `editor/ops.js` に渡す |
 
 ### 主なエンドポイント
 
@@ -135,7 +141,8 @@ VS Code ── extension.js ──（Webview の iframe）──▶ 編集画面
 | `plan.js`・`warp.js` | 動画化予定、映像の速さ・音ハメ・伸ばす |
 | `annotate.js`・`state.js` | 書き込み機能、編集画面の現在状態をサーバーへ通知 |
 | `export.js`・`analyze.js`・`music.js`・`newproject.js` | 書き出しとマスター窓、解析、Suno の曲（採用時に拍・構成・歌詞の時刻をメタデータへ登録）、「＋ 新規」 |
-| `remote.js` | API の見える操作（`ui`）と AI を追う（オート）。最後に読み込み |
+| `remote.js` | API の見える操作（`ui`）と AI を追う（オート） |
+| `preferences.js`・`preferences.css` | 設定画面。編集画面・作品・PC の設定を保存先ごとに扱い、外部生成の接続状況とカスタムコネクタを管理。設定と接続状況の読み込みエラーは個別に扱い、両方が失敗したら再試行と未保存のタイムラインの退避を案内 |
 
 > 確認用の URL パラメータ：`&theme=light|dark`（テーマ固定）、`&lang=en|ja`（画面の言語。ブラウザ記憶・設定より優先）。
 
@@ -156,7 +163,7 @@ VS Code ── extension.js ──（Webview の iframe）──▶ 編集画面
   - `h3_jobs.py`／`codex_jobs.py`／`openai_image_jobs.py`／`gemini_image_jobs.py`：生成アダプタ。
   - `tts_gen.py`：TTS 生成。
   - `make_proxy.py`：再生用の動画（MP4。`--format webm` も）の作成。
-- **検証スクリプト**：`smoke_*.py`（一覧は [AI 用ガイド](スターターガイド（AI用）.md) の 7）。
+- **検証スクリプト**：`smoke_*.py`（一覧は [テスト](AI/テスト.md)）。
 - **初期設定チェック**：`setup/mittler_setup.py`（詳細は `setup/README.md`）。
 
 ## 名前

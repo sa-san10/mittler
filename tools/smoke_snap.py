@@ -68,7 +68,10 @@ try:
         # B の右端を拍の近くへ → 拍にぴったり
         bt = next(t for t, *_ in beats if t > B['start'] + B['dur'] + 0.1)
         by = pg.locator(f'.clip[data-id="{a.b}"]').bounding_box(); gx = by['x'] + by['width'] - 2
-        pg.mouse.move(gx, y); pg.mouse.down(); pg.mouse.move(X(bt) - 4, y, steps=6); pg.mouse.up()
+        # ドラッグの基準はつまんだ位置。端からのずれを補正し、コマ丸めだけでは拍に届かない位置にずらす（吸着範囲は 8px）。
+        target = gx + (bt - B['start'] - B['dur']) * pps - 6
+        pg.mouse.move(gx, y); pg.mouse.down(); pg.mouse.move(target, y, steps=6); pg.mouse.up()
+        check(S('() => MITTLER_EDITOR.snap.beats'), '拍への吸着が有効')
         c = wait(a.b, lambda c: abs(c['dur'] - B['dur']) > 1e-6)
         check(abs(c['start'] + c['dur'] - bt) < 1e-6, f"右端が拍 {bt} にぴったり（{c['start'] + c['dur']:.4f}）")
         pg.keyboard.press('Control+z'); wait(a.b, lambda c: abs(c['dur'] - B['dur']) < 1e-6)
@@ -83,7 +86,8 @@ try:
         # ▾ で拍を外す → 拍に吸いつかない
         pg.click('#snapMenuBtn'); pg.uncheck('#snapMenu [data-snap="beats"]'); pg.mouse.click(10, 10)
         by = pg.locator(f'.clip[data-id="{a.b}"]').bounding_box(); gx = by['x'] + by['width'] - 2
-        pg.mouse.move(gx, y); pg.mouse.down(); pg.mouse.move(X(bt) - 4, y, steps=6); pg.mouse.up()
+        check(not S('() => MITTLER_EDITOR.snap.beats'), '拍への吸着が無効')
+        pg.mouse.move(gx, y); pg.mouse.down(); pg.mouse.move(target, y, steps=6); pg.mouse.up()
         c = wait(a.b, lambda c: abs(c['dur'] - B['dur']) > 1e-6)
         check(abs(c['start'] + c['dur'] - bt) > 1e-3, f"拍を外すと拍に吸いつかない（{c['start'] + c['dur']:.4f}）")
         pg.keyboard.press('Control+z'); wait(a.b, lambda c: abs(c['dur'] - B['dur']) < 1e-6)

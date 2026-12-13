@@ -8,7 +8,7 @@
   ENV      環境変数 MITTLER_* がコードにある
   API      /api/… がサーバーにある
   FLAG     道具の引数（--…）が、その道具のコードにある（mittler_setup.py・new_project.js・install_vscode.py・mittler.cmd serve・python -m mittler）
-  SECTION  「インストールガイドの 12」「AI 用ガイドの 7」のような章の番号の先に、その見出しがある
+  SECTION  章番号の参照先がある。AI 用ガイドの案内表が分冊の見出しと一致し、番号が重複しない
   SMOKE    文書に出てくる smoke_*.py が tools/ にあり、tools/ の smoke_*.py は AI 用ガイドの 7 に全部出てくる
   OLDNAME  古い名前（claude-cut・ccpy・claudeCut・cc.cmd・CC_*・.claude-cut…）が、互換の説明（前の名前・古い名前・改名・互換…と書いてある行）の外に残っていない
   PERSONAL 作者の PC の言葉（ドライブ文字で始まるパスと、_非公開/公開の検査.json の作者の環境の言葉）が、入口の文書に残っていない。
@@ -95,6 +95,26 @@ def result(name, bad, total, note=''):
         fails.append(name)
 
 
+def ai_sections(index, heads, errors):
+    """作品に写す案内表から、各節を実際に読めるか確かめる。"""
+    sections = {}
+    rows = re.findall(r'^\|[^|\n]+\| *`(docs/AI/[^`\n]+\.md)` *\| *([\d.・]+) *\| *$', read(index), re.M)
+    if not rows:
+        errors.append(f'{index} に節の案内表がない')
+    for path, nums in rows:
+        numbers = nums.split('・')
+        if numbers != heads.get(path):
+            errors.append(f'{index} → {path}：案内表 {nums}、見出し {heads.get(path)}')
+        for num in numbers:
+            if num in sections:
+                errors.append(f'AI 用ガイドの {num} が重複：{sections[num]} と {path}')
+            sections[num] = path
+    for path, numbers in heads.items():
+        if path.startswith('docs/AI/') and numbers and path not in sections.values():
+            errors.append(f'{index} の案内表に {path} がない')
+    return sections
+
+
 def main():
     files = tracked()
     fileset = set(files)
@@ -113,9 +133,16 @@ def main():
     bad = {k: [] for k in ('LINK', 'PATH', 'SETTING', 'ENV', 'API', 'FLAG', 'SECTION', 'SMOKE', 'OLDNAME', 'PERSONAL')}
     n = {k: 0 for k in bad}
     loose_old, loose_personal, private_refs = {}, {}, []
-    heads = {f: re.findall(r'^#{2,3} +(\d+(?:\.\d+)?)[.． ]', read(f), re.M) for f in mds}
+    # AI 用ガイドの節番号は ## のみ。### 以下の手順名に含まれる数字は数えない。
+    heads = {}
+    for f in mds:
+        level = '##' if f.startswith('docs/AI/') else '#{2,3}'
+        heads[f] = re.findall('^' + level + r' +(\d+(?:\.\d+)?)[.． ]', read(f), re.M)
     guide = {'インストールガイド': 'docs/インストールガイド.md', 'AI 用ガイド': 'docs/スターターガイド（AI用）.md', 'AI用ガイド': 'docs/スターターガイド（AI用）.md',
              '人間用ガイド': 'docs/スターターガイド（人間用）.md'}
+    sections = ai_sections(guide['AI 用ガイド'], heads, bad['SECTION'])
+    heads[guide['AI 用ガイド']] = list(sections)
+    n['SECTION'] += len(sections)
 
     for f in mds:
         base = Path(f).parent
@@ -233,14 +260,19 @@ def main():
                     if not is_default or words:
                         bad['PERSONAL'].append(f'{at}：{line.strip()[:80]}')
 
-    # tools/ の smoke は AI 用ガイドに全部出てくる
-    ai = read('docs/スターターガイド（AI用）.md')
+    # テストの一覧にはスクリプトごとに 1 行だけ置く。
+    dev = sections.get('7')
+    table = read(dev) if dev in fileset else ''
+    listed = re.findall(r'^\| (smoke_\w+\.py) \|', table, re.M)
+    for name in sorted(set(listed)):
+        if listed.count(name) > 1:
+            bad['SMOKE'].append(f'{dev} の一覧で {name} が重複')
     for f in files:
         m = re.match(r'tools/(smoke_\w+)\.py$', f)
         if m:
             n['SMOKE'] += 1
-            if m.group(1) not in ai:
-                bad['SMOKE'].append(f'docs/スターターガイド（AI用）.md に {m.group(1)} が出てこない')
+            if f'{m.group(1)}.py' not in listed:
+                bad['SMOKE'].append(f'AI 用ガイドの 7 に {m.group(1)} が出てこない')
 
     print(f'smoke_docs: 公開する文書 {len(mds)} 本', flush=True)
     for k in bad:

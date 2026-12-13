@@ -71,7 +71,8 @@ async function acquire(ctx, file) {
     // 書き出し先を開く：エクスプローラー（OS のファイルの窓）で、そのファイルを選んだ状態に（フォルダならそのフォルダ）
     const revealFile = f => vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(f));
     // 🆕 編集画面の「新規」ボタン（editor/newproject.js → サーバーの /api/new_project）：フォルダ選びと、作ったタイムラインを開くのは VS Code の役目
-    e.ready = Promise.resolve().then(() => start(Object.assign({ timeline: file, openFile, focusClaude, revealFile, openExternal, pickFolder: pickParentFolder, openProject: openCreated, saveLanguage }, settingsNow())))
+    const preferences = require('./server/preferences').bridge(vscode, $t);
+    e.ready = Promise.resolve().then(() => start(Object.assign({ timeline: file, openFile, focusClaude, revealFile, openExternal, pickFolder: pickParentFolder, openProject: openCreated, saveLanguage, preferences }, settingsNow())))
       .then(s => { e.server = s; return s; }, err => { if (servers.get(file) === e) servers.delete(file); throw err; });
   }
   e.refs++;
@@ -87,12 +88,66 @@ async function pickParentFolder(start) {
   const r = await vscode.window.showOpenDialog(o);
   return r && r.length ? r[0].fsPath : '';
 }
-// 作った作品（create() の返り値）のタイムラインを編集画面で開き、「フォルダを VS Code で開く」を聞く（聞くのは待たない：編集画面の窓を止めないように）
-async function openCreated(r) {
+// すでに開いているフォルダなら、別のウィンドウで開き直す案内は不要。
+async function openCreated(r, inPlace = false) {
   await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(r.timeline), viewType);
+  if (inPlace) {
+    if (r.notes.length) vscode.window.showWarningMessage(r.notes.join($t('ext.notesSep')));
+    return;
+  }
   vscode.window.showInformationMessage($t('ext.created', { dir: r.dir, git: r.git }) + (r.notes.length ? $t('ext.notesSep') + r.notes.join($t('ext.notesSep')) : ''), $t('ext.openFolder'))
     .then(pick => { if (pick) return vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(r.dir), { forceNewWindow: true }); })
     .then(undefined, () => { });
+}
+function projectFolder() {
+  const ws = vscode.workspace, folders = ws.workspaceFolders;
+  return ws.isTrusted && folders?.length === 1 && folders[0].uri.scheme === 'file' ? folders[0] : undefined;
+}
+
+// エクスプローラーとステータスバーの表示条件をそろえる。フォルダ直下の増減だけを見る。
+function projectButton() {
+  const cmd = 'mittler.initProjectHere';
+  const item = vscode.window.createStatusBarItem(cmd, vscode.StatusBarAlignment.Left, 100);
+  item.command = cmd;
+  let watcher, timer, revision = 0;
+  function display(visible) {
+    if (visible) item.show(); else item.hide();
+    vscode.commands.executeCommand('setContext', 'mittler.canInitProjectHere', visible);
+  }
+  async function refresh() {
+    const current = ++revision, folder = projectFolder();
+    if (!folder) return display(false);
+    const dir = folder.uri.fsPath;
+    let empty = false;
+    try { empty = await require('./tools/new_project').isEmpty(dir); } catch { /* 消えた・読めない */ }
+    if (current !== revision) return;
+    item.name = $t('ext.np.here');
+    item.text = '$(add) ' + item.name;
+    item.tooltip = $t('ext.np.hereTip', { dir });
+    display(empty);
+  }
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(refresh, 150);
+  }
+  function bind() {
+    watcher?.dispose();
+    const folder = projectFolder();
+    if (folder) {
+      watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, '*'), false, true, false);
+      watcher.onDidCreate(schedule);
+      watcher.onDidDelete(schedule);
+    }
+    refresh();
+  }
+  const folders = vscode.workspace.onDidChangeWorkspaceFolders(bind);
+  const config = vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('mittler.language')) refresh(); });
+  bind();
+  return { refresh, dispose() {
+    ++revision;
+    clearTimeout(timer);
+    watcher?.dispose(); folders.dispose(); config.dispose(); item.dispose();
+  } };
 }
 function release(file) {
   const e = servers.get(file); if (!e) return;
@@ -176,7 +231,17 @@ function activate(ctx) {
   try { viewType = ctx.extension.packageJSON.contributes.customEditors[0].viewType || viewType; } catch (e) { }
   // 1つずつ登録する（前の拡張と新しい拡張が両方入っていると activate が2回呼ばれ、同じ ID の2回目の登録は断られる。断られても、ほかの登録は続ける）
   const reg = make => { try { ctx.subscriptions.push(make()); } catch (e) { console.error('[mittler] 登録できない：', e.message || e); } };
+  let button;
   const commands = {
+    initProjectHere: async () => {
+      const folder = projectFolder();
+      if (!folder) return vscode.window.showErrorMessage($t('ext.np.singleFolder'));
+      let r;
+      try { r = require('./tools/new_project').create({ dir: folder.uri.fsPath, inPlace: true, lang: langNow() }); }
+      catch (err) { return vscode.window.showErrorMessage($t('ext.np.fail', { err: I18N.errText(langNow(), err) })); }
+      finally { button?.refresh(); }
+      await openCreated(r, true);
+    },
     openInBrowserUrl: async () => {
       if (!lastUrl) return vscode.window.showInformationMessage($t('ext.noUrl'));
       await vscode.env.clipboard.writeText(lastUrl); vscode.window.showInformationMessage($t('ext.urlCopied', { url: lastUrl }));
@@ -205,6 +270,7 @@ function activate(ctx) {
     reg(() => vscode.window.registerCustomEditorProvider(pre + '.timeline', new TimelineEditor(ctx), { webviewOptions: { retainContextWhenHidden: true } }));
     for (const [name, fn] of Object.entries(commands)) reg(() => vscode.commands.registerCommand(pre + '.' + name, fn));
   }
+  reg(() => (button = projectButton()));
   // 入れた直後（この版で初めて起きたとき）の 1 回の知らせ：足りなければ「初期設定」へ、足りていれば歓迎（extension_setup.js の firstRun）。待たない（起動を遅くしない）
   firstRunPromise = firstRun(ctx);
 }

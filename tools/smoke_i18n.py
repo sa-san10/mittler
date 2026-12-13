@@ -1,7 +1,7 @@
 """画面の言葉（英語・日本語の切り替え。既定は英語）の確かめ。ヘッドレスのブラウザ、localhost だけ。
-  <Playwright の python> -X utf8 tools/smoke_i18n.py --render-python <描画の python> [--work <フォルダ>] [--shots <フォルダ>] [--base <コミット>]
+  <Playwright の python> -X utf8 tools/smoke_i18n.py --render-python <描画の python> [--work <フォルダ>] [--shots <フォルダ>]
   （--work：試しの作品を残す場所。無ければ一時フォルダに作って消す。--shots：英語の画面（ダーク・ライト、幅 1600／1280／900）と
-    日本語の画面（1280・ダーク）のスクリーンショットを残す。--base：日本語の辞書を比べる、直す前のコミット（既定 6ffddab））
+    日本語の画面（1280・ダーク）のスクリーンショットを残す。）
 試しの作品（中身は英語：字幕・エフェクト・映像・画像・動画化予定・セリフ・音）を new_project.js --lang en で作り、サーバーを自分で立てて（--lang を付けない＝既定）、終わったら /api/quit で止める。
 確かめること：
   (a) 辞書   editor/i18n/en.json と ja.json の鍵が同じ・空の文が無い（{one, other} は英語の複数形）
@@ -9,12 +9,10 @@
   (c) 英語   既定（英語）の画面に日本語が残らない：上のバー・右の欄（クリップの種類ごと・トラック・色・メタデータ）・アセット窓のタブ・メニュー・
              書き出しとマスターの窓・右クリック・書き込み・カットの道具・＋ 新規・コードの窓・知らせ。文字と title・placeholder・aria-label・data-why
              （作品の中身＝キャラのプリセットの名前・コードの中身・プロジェクトのファイル名は見ない）
-  (d) 日本語 ja.json の文のうち、最初に辞書へ移したとき（--base のコミット）のコードの文のままのものの数（知らせるだけ。2026-11-21 に文を整えたので、落とす条件ではない）
   (e) 切替   上のバーの EN／日本語 で、開いている窓（書き出し）・右の欄・ツールチップ・上の知らせがすぐ切りかわる（窓の入力は残る）。
              再読み込みしても覚えている（このブラウザ・サーバー）。URL の &lang= が勝つ。タイムライン・state.json に言葉を書かない
   (f) 崩れ   英語で幅 1600・1280・900：上のバーのボタンがはみ出さない・重ならない・字が切れない・横スクロールが出ない
   (g) アイコン 英語と日本語の (c) と同じ場面で、絵文字と、アイコンにならなかった印 {icon:…} が 1 つも残らない（2026-11-14 アイコン化。作品の中身は見ない）
-  (d) は、前のコードの絵文字と今の辞書のアイコンの印を外して比べる（ツールチップで絵文字を言葉に直した文は ICON_REWORD）
 """
 import json
 import os
@@ -39,9 +37,8 @@ def opt(name, default=None):
 
 RPY = opt('--render-python')
 if not RPY:
-    sys.exit('使い方: smoke_i18n.py --render-python <描画の python> [--work <フォルダ>] [--shots <フォルダ>] [--base <コミット>]')
+    sys.exit('使い方: smoke_i18n.py --render-python <描画の python> [--work <フォルダ>] [--shots <フォルダ>]')
 SHOTS = Path(opt('--shots')) if opt('--shots') else None
-BASE = opt('--base', '6ffddab')
 # 日本語の字：かな・漢字・日本語の約物（、。「」（）：など）。「＋」（全角のプラス）は、どちらの言葉でもボタンの印（＋ New・トラックを足す ＋）なので数えない
 JP = re.compile(r'[　-〿぀-ヿ㐀-鿿！-＊，-｠]')
 JP_JS = r'/[　-〿぀-ヿ㐀-鿿！-＊，-｠]/'
@@ -49,9 +46,7 @@ JP_JS = r'/[　-〿぀-ヿ㐀-鿿！-＊，-｠]/'
 # Unicode の絵文字の字（Extended_Pictographic のおもなところ）と、絵文字の形にする字（U+FE0F）。tools/smoke_icons.py と同じ並び
 EMO_CLASS = (r'©®‼⁉™ℹ↔-↙↩↪⌚⌛⌨⏏⏩-⏳⏸-⏺Ⓜ▪▫▶◀'
              r'◻-◾☀-➿⤴⤵⬅-⬇⬛⬜⭐⭕〰〽㊗㊙️')
-EMO = re.compile('[' + EMO_CLASS + '\U0001F000-\U0001FAFF]')
 EMO_JS = '/[' + EMO_CLASS + r'\u{1F000}-\u{1FAFF}]|\{icon:/u'  # 画面に絵文字か、アイコンにならなかった印 {icon:…} が残っていないか
-ICON_MARK = re.compile(r'\{icon:[a-z0-9-]+\} ?')
 
 
 def check(ok, msg):
@@ -135,74 +130,6 @@ def part_keys():
     for k in unused:
         heads[k.split('.')[0]] = heads.get(k.split('.')[0], 0) + 1
     info(f'(b) 鍵：コードに文字として出てこない鍵 {len(unused)} 個（頭ごと {heads}）' + (f'：{unused[:20]}' if unused else ''))
-
-
-# ---------------- (d) 日本語の文が直す前と同じ ----------------
-# 直す前のコードでは、いくつかの文を部品から組み立てていた（三項演算子・足し算）・新しく足した文（言葉の切り替え）。どれも目で確かめた（2026-11-13）
-COMPOSED = set('''
-bar.lang.tip src.current src.currentScaled src.proxyAudio clip.ttsPending clip.notGenerated meta.emptyCuts meta.emptyNotes meta.addCutSplit meta.addCutFirst meta.addItem
-meta.addCutsLane meta.addCutsLane.tip meta.addNotesLane meta.addNotesLane.tip tr.shyOn tr.shyOff tr.muted tr.mute tr.hidden tr.visible tr.mutedTag tr.hiddenTag
-bar.shy.hiding bar.shy.hide sel.perCut sel.fixed sel.enable sel.disable st.extUndo toast.extUndo st.extRedo st.snapOn st.snapOff st.rendererStarting meta.split
-grade.titleAll grade.resetCut snap.tipOn snap.tipOff snap.tipOnNone snap.tipOffNone drag.fadeIn drag.fadeOut drag.cutBoundary drag.cutStart drag.cutEnd drag.move
-drag.moveN drag.lenN ce.linkOn ce.linkOff ce.vaPlacedSkip ce.selN cm.edgeMoved.boundary cm.edgeMoved.start cm.edgeMoved.end cm.rangeExistV cm.rangeMade cm.rangeMadeV
-cm.firstCut cm.firstCutConv cm.cutFrom.tipV f.fadeInCurve f.fadeOutCurve tts.lineGemini tts.lineVv tts.regen tts.gen sub.own sub.inherit sub.shadowColor sub.halign
-batch.subsDoneKept batch.doneStopped trk.add trk.deleted trk.deletedN as.emptyLine as.generating as.noBgm as.noVoice as.noAudio as.planStart as.planEnd as.placeBgm
-as.placeSfx as.placeFx as.variantsN as.inProject an.delivered an.waiting an2.queued an2.fromImages an2.forEffects np.pick.tip pl.adoptedAllLatest pl.existing
-pl.startDone pl.endDone pl.endFrame pl.seedAuto pl.h3Note wp.noNext wp.noPlan wp.slowNo wp.hintShort wp.hintEnough wp.stretchedSlow wp.stretchedHold wp.audioKept
-wp.stretchedAllSlow wp.stretchedAllHold wp.inNo wp.speedNo wp.redo wp.manual wp.doneFlow wp.doneDiff mu.open.tip mu.play mu.play.tip mu.beats.tip ex.took.real
-ex.workTip.set ex.workTip.unset ex.info.scale ex.elapsed ex.draftMark ex.proxyInUse ex.again ex.back srv.up.overUnused srv.np.abs pr.noFrame.start pr.noFrame.end
-pr.noFrameOf.start pr.noFrameOf.end tpl.t_sfx_0
-gl3d.off gl3d.noModule gl3d.noContext bl.noBlender bl.noScene bl.fail ex.ph.blender ex.ph.blender.sub srv.fxBadName srv.fxNoLib srv.fxExists
-as.libHead as.libAdd as.libAdd.tip as.libAdded as.libAddFailed as.badge3d.tip sel.blRedraw sel.blRedraw.tip sel.blClear sel.blClear.tip sel.blScene sel.blScene.tip
-st.blCleared st.blClearFailed src.blRendering
-srv.noPresetsDir srv.py.noRenderPython ext.setup.running ext.setup.noPython ext.setup.btnCopy ext.setup.failed ext.setup.allOk ext.setup.missing ext.setup.btnInstallVenv
-ext.setup.btn3d ext.setup.btnRecheck ext.setup.btnInstall ext.setup.btnSetup ext.setup.venvPick ext.setup.venvEngine ext.setup.venv3d ext.setup.venvConfirm ext.setup.installing
-ext.setup.installed ext.setup.installFail ext.setup.3dConfirm ext.setup.3dDone ext.setup.noRender ext.setup.outHead ext.setup.outSettings ext.setup.mark.warn ext.setup.mark.missing
-ext.setup.item.vscode_node ext.setup.item.ffmpeg ext.setup.item.ffmpeg_ass ext.setup.item.render_python ext.setup.item.render_versions ext.setup.item.extension
-ext.setup.item.old_extension ext.setup.item.skill ext.setup.item.old_skill ext.setup.item.render ext.setup.item.gl3d ext.setup.item.blender
-as.libPack.false_maria ext.first.lack ext.first.lackUpdated ext.first.lackRender ext.first.lackFfmpeg ext.first.sep ext.first.later ext.first.welcome ext.first.btnNew
-an2.note an2.requested
-bar.follow bar.follow.tipOn bar.follow.tipOff st.followOn st.followOff rm.status rm.noClip rm.noTrack rm.badPane rm.badLang rm.badCmd rm.notReady
-srv.ui.noEditor srv.ui.timeout srv.op.unknown srv.op.noClip srv.op.noTake srv.op.noCut srv.op.noTrack srv.op.selected srv.op.noFx srv.op.ttsNoText srv.op.ttsBusy
-srv.op.ttsNoLines srv.op.ttsNoPending srv.op.noVideoFile tts.tempo tts.tempo.tip tts.overlap tts.overlapTail mu.lyricsName mu.lyricsNote srv.mu.warnNoArgs srv.mu.warnClipCount srv.mu.warnSameGen
-pl.tooMany.tip pl.imgEngine.default pl.imgEngine.project pl.engine.codex pl.engine.openai pl.imgModel.ph pl.imgQuality.default py.oa.maxRefs py.oa.quality
-pl.engine.nanobanana pl.nbModel.ph pl.imgSize pl.nbSize.default py.nb.maxRefs py.nb.size pl.longVideo ext.setup.item.html html.noBrowser html.noPage html.loadFail html.jsError html.timeout ex.timeIn ex.timeIn.tip ex.stBadTime bake.on bake.off bake.run bake.paused bake.tipOn bake.tipOff bake.cfgOff bake.stOff bake.stOn src.cachePlay cache.barTip cache.baking ex.nocache ex.nocache.tip ex.cachedUsed src.cached src.take src.takeLoading py.an.u2netDownload an2.stemTrackPlaced srv.op.noStems srv.op.noAudioFile srv.op.stemsPlaced pl.vplay.tip pl.vseek.tip pl.vclose.tip pl.vplayFail
-srv.badFormat srv.mu.hidden
-'''.split())  # 最後の 1 行：format の名前を新しくした・古い名前は読むだけ（目で確かめた文）  # 2026-11-15〜16：絵のエンジン（OpenAI・作品ごとに決める）の 1 行・ためたコマの絵（fcache）とテイクの動画をプレビューで再生の 1 行（新しく足した文。目で確かめた）  # 2026-11-15 人の操作を API から・オート・使ってみた知らせの直し・Suno の歌詞の時刻の 3 行（新しく足した文。目で確かめた）。上から：Mittler 化（〜2026-11-13）・3D 強化（2026-11-13）の 3 行・パッケージ化（2026-11-13。プリセットの置き場・描く python の案内・「Mittler: 初期設定」）の 5 行・
-#   公開の準備（2026-11-13。偽マリアのエフェクト集の見出し・入れた直後の知らせ）の 1 行・公開用の書き出し（2026-11-13。解析の知らせから作者の PC の名前を外した）の 1 行。どれも目で確かめた文
-# アイコン化（2026-11-14）：ツールチップ・押せない理由（文字だけの所）で、絵文字を名前の代わりに使っていた文は、絵文字を外して言葉で呼ぶ形に直した（目で確かめた）
-ICON_REWORD = set('''
-bar.shy.tip meta.alignAll.tip as.close np.dur.tip sel.blRedraw.tip why.noLinkedSel ce.btn.latest.tip
-'''.split())
-
-
-def part_ja_same():
-    r = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', '--verify', BASE + '^{commit}'], capture_output=True, text=True)
-    if r.returncode:
-        info(f'(d) 日本語：直す前のコミット {BASE} が無い（このクローンには入っていない）ので見ない'); return
-    names = subprocess.run(['git', '-C', str(ROOT), 'ls-tree', '-r', '--name-only', BASE], capture_output=True, text=True, encoding='utf-8').stdout.split()
-    src = []
-    for n in names:
-        if n.endswith(('.js', '.html', '.py', '.json')) and (n.startswith(('editor/', 'server/', 'pyengine/', 'tools/', 'effects_lib/', 'templates/')) or n in ('extension.js', 'package.json')):
-            src.append(subprocess.run(['git', '-C', str(ROOT), 'show', f'{BASE}:{n}'], capture_output=True, text=True, encoding='utf-8', errors='replace').stdout)
-    text = '\n'.join(src)
-    flat = re.sub(r'\$\{[^`]*?\}', '\u0001', text)                  # テンプレートの ${…} は「何か」
-    flat = re.sub(r"'\s*\+[^'\n]{0,80}?\+\s*'", '\u0001', flat)      # '…' + x + '…' も
-    flat = flat.replace('\\n', '\n').replace('\\\\', '\\').replace('\\"', '"')
-    # 2026-11-14 アイコン化：前のコードの絵文字（とその後ろの空白 1 つ）と、今の辞書のアイコンの印 {icon:…} を、どちらも外して比べる（差は絵文字のところだけのはず）
-    flat = re.sub('(?:' + EMO.pattern + ')+[ 　]?', '', flat)
-    bad, n = [], 0
-    for k, v in D['ja'].items():
-        if k == '_end' or not isinstance(v, str) or not JP.search(v) or k in COMPOSED or k in ICON_REWORD:
-            continue
-        n += 1
-        v = ICON_MARK.sub('', v)
-        pat = '.{0,200}?'.join(re.escape(p) for p in re.split(r'\{\w+\}', v))
-        if not re.search(pat, flat, re.S):
-            bad.append(f'{k}: {v[:40]}')
-    # 2026-11-21：日本語の文をまとめて整えた（ですます調・言い回し）ので、「直す前のコードにそのままある」は落とす条件から外した（数を知らせるだけ）。
-    # 文の意味は、整える前の辞書と 1 つずつ読み比べて確かめた。鍵と {名前} の差し込みが英日で合っていることは (a)(b) が見る
-    info(f'(d) 日本語：ja.json の文 {n} 個のうち、最初にコードから辞書へ移したとき（{BASE}）の文のままのもの {n - len(bad)} 個・あとから言い回しを直したもの {len(bad)} 個')
 
 
 # ---------------- 試しの作品（中身は英語） ----------------
@@ -426,7 +353,7 @@ def check_emoji(name, emo):
 
 
 def part_japanese(br, srv):
-    # 日本語の画面でも同じ場面を開いて、絵文字・印が残らないか（日本語の言葉そのものは (d) で見る）
+    # 日本語の画面でも同じ場面を開いて、絵文字・印が残らないか
     ctx = br.new_context(viewport={'width': 1500, 'height': 900}, color_scheme='light'); pg = ctx.new_page(); errs = []
     pg.on('pageerror', lambda e: errs.append(str(e)))
     pg.goto(srv.url.replace('?token=', '?lang=ja&token=')); wait_ready(pg)
@@ -518,7 +445,6 @@ def part_shots(br, srv):
 def main(work):
     part_dicts()
     part_keys()
-    part_ja_same()
     tlf = make_project(work / 'i18n_en')
     srv = Server(tlf, work / 'server.log')
     try:

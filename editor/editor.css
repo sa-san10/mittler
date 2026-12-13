@@ -128,6 +128,7 @@ button .lb{margin-left:4px}
    作り方：JS は MITTLER_ICON('名前')（ui.js）、辞書の文は {icon:名前}（ui.js が画面でアイコンに置きかえる）、HTML は <i class="ic" data-ic="名前"></i>。
    名前を足すときは、editor/icons/ に Lucide の SVG を写して、下の一覧に 1 行足す（tools/smoke_icons.py が、使っている名前・ファイル・一覧がそろっているかを見る） */
 .ic{display:inline-block;width:var(--ic,15px);height:var(--ic,15px);flex:none;vertical-align:-3px;background:currentColor;-webkit-mask:var(--ic-src) center/contain no-repeat;mask:var(--ic-src) center/contain no-repeat}
+.ic[data-ic="settings"]{--ic-src:url(icons/settings.svg)}
 .ic[data-ic="arrow-down"]{--ic-src:url(icons/arrow-down.svg)}.ic[data-ic="arrow-left-to-line"]{--ic-src:url(icons/arrow-left-to-line.svg)}.ic[data-ic="arrow-up"]{--ic-src:url(icons/arrow-up.svg)}
 .ic[data-ic="copy-plus"]{--ic-src:url(icons/copy-plus.svg)}.ic[data-ic="badge-plus"]{--ic-src:url(icons/badge-plus.svg)}.ic[data-ic="box"]{--ic-src:url(icons/box.svg)}.ic[data-ic="camera"]{--ic-src:url(icons/camera.svg)}
 .ic[data-ic="captions"]{--ic-src:url(icons/captions.svg)}.ic[data-ic="cassette-tape"]{--ic-src:url(icons/cassette-tape.svg)}.ic[data-ic="check"]{--ic-src:url(icons/check.svg)}

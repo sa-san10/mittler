@@ -27,20 +27,13 @@ Remove API keys, personal paths, and material you may not share before posting. 
 ## Making a change
 
 1. Keep the change small and note what you verified.
-2. Run the checks that require no browser, GPU, or media (the same ones run by the GitHub Actions workflow):
-   ```
+2. Run the common checks, then use the [test guide](docs/AI/テスト.md) to select checks for your change.
+   ```powershell
    python -X utf8 tools/smoke_text.py
    python -X utf8 tools/smoke_docs.py
-   python -X utf8 tools/smoke_icons.py
-   python -X utf8 tools/smoke_setup.py
    ```
-   With the rendering Python (`setup/requirements-engine.txt`), also run:
-   ```
-   python -X utf8 tools/smoke_same.py
-   python -X utf8 tools/smoke_bugs.py
-   python -X utf8 tools/smoke_package.py
-   ```
-   The remaining `tools/smoke_*.py` scripts require a headless browser; see the table in `docs/スターターガイド（AI用）.md` (section 7) for what each one covers and how to run it.
+   [CI](.github/workflows/smoke.yml) also runs the text self-test, icon and setup checks, both mock image engine tests, the VSIX build and the Python/JavaScript math comparison.
+   Run rendering regressions (`tools/smoke_bugs.py`) and VSIX installation checks (`tools/smoke_package.py`) locally with the rendering Python. For browser checks, use Python Playwright with Chromium. `tools/smoke_editor.py --render-python <python>` prepares disposable projects for the editor cases.
 3. **Rendering must stay bit-identical.** If you touch `pyengine/` or `effects_lib/`, render stills of the same project at the same timestamps before and after, and compare them byte for byte. Any change that alters existing output needs a clear reason and must be called out.
 4. **Effects must be deterministic.** Effects depend only on time, frame number, parameters, and media—no state carried between frames, and random numbers must use a fixed seed.
 5. **UI text goes through the dictionaries.** Add every string to both `editor/i18n/en.json` and `editor/i18n/ja.json`, then run `tools/smoke_i18n.py`. Do not use emoji in the UI; icons are Lucide SVGs in `editor/icons/`.
@@ -75,7 +68,7 @@ Mittler は 1 人が空いた時間で開発しているため、返事が遅れ
 
 ### 変更を送るとき
 
-- **動作確認の実行**：修正後は、上の「Making a change」の手順 2 にある確認コマンドを実行してください（ブラウザが必要なテストは `docs/スターターガイド（AI用）.md` の 7 の表を参照）。
+- **動作確認の実行**：修正後は、上の「Making a change」の手順 2 にある確認コマンドを実行してください。追加の確認は [テスト](docs/AI/テスト.md) から選んでください。
 - **描画の一致**：`pyengine/`・`effects_lib/` を変更した場合は、同じ作品・同じ時刻の静止画を前後で比較し、**ビット単位で同じ**であることを確認してください。絵が変わる変更は理由を明記してお知らせください。
 - **エフェクトの決定性**：エフェクトの描画は、時刻・コマ番号・パラメータ・素材だけで決めてください（前のコマの状態を持たせず、乱数は固定のシードを使います）。
 - **UI 文言の辞書管理**：画面の文言は `editor/i18n/en.json` と `editor/i18n/ja.json` の両方の辞書に追加し、`tools/smoke_i18n.py` を実行してください。UI に絵文字は使いません。

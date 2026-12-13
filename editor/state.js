@@ -33,6 +33,10 @@
       // 止めていて、今のタイムラインで描いた1コマが出ているときだけ、その絵をサーバーが current_frame.jpg に書く
       frame_t: !S.playing && S.exactT != null && Math.abs(S.exactT - snapFrame(t)) < 1e-6 && S.shownVer === S.ver ? S.exactT : null,
     };
+    if (st.frame_t != null) {
+      st.frame_rev = S.ver;  // 同じ位置で絵だけ変わったときも送る
+      if (S.exactKey) st.frame_key = S.exactKey;
+    }
     // 🎵 Suno の曲のクリップ（music があるときだけ書く）：採用待ち（adopt）があれば、フック（tools/mittler_state.py）が AI に知らせる
     const mus = (tl.tracks || []).flatMap(tr => (tr.clips || []).filter(c => c.type === 'audio' && c.music).map(c => {
       const m = c.music, ad = m.adopt, k = ad && (m.takes || []).find(x => x.id === ad.take);
@@ -59,5 +63,5 @@
   async function push() {
     try { const st = collect(); if (!st) return; const key = JSON.stringify(st); if (key !== last) { last = key; await api('/api/state', { method: 'POST', body: key, headers: { 'Content-Type': 'application/json' } }); } } catch (e) { }
   }
-  window.MITTLER_STATE = { collect, push };
+  window.MITTLER_STATE = { collect, push, refresh() { last = ''; return push(); } };
 })();

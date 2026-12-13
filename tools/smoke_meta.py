@@ -49,7 +49,8 @@ with sync_playwright() as p:
     ta = pg.locator('#metaBody .mrow[data-i="0"] textarea'); ta.fill('テストで直した歌詞'); ta.dispatch_event('change')
     tl = saved(pg); check(meta(tl, 'lyrics')['items'][0]['text'] == 'テストで直した歌詞', '歌詞の文字を直すとファイルに入る')
     # この時刻に足す
-    t_add = round((meta(first, 'lyrics')['items'][-1]['end'] + 0.5) * 24) / 24
+    fps = first['fps']
+    t_add = round((meta(first, 'lyrics')['items'][-1]['end'] + 0.5) * fps) / fps
     pg.evaluate(f'window.MITTLER_EDITOR.seek({t_add})'); pg.click('#mAdd')
     tl = saved(pg); items = meta(tl, 'lyrics')['items']
     check(len(items) == n0 + 1 and any(abs(x['start'] - t_add) < 1e-6 for x in items), f'＋この時刻に足すで増える（{len(items)}）')

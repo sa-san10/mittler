@@ -195,15 +195,13 @@
     const c = f.clip;
     if (j.kind === 'video') {
       if (!j.result) return;
-      c.video = c.video || { prompt: '', engine: videoEngine(), takes: [], activeTake: null };
-      if (!(c.video.takes || []).some(k => k.src === j.result.src)) {
-        const n = (c.video.takes || []).length + 1;
+      if (!(c.video?.takes || []).some(k => k.src === j.result.src)) {
         change(() => {
           const sn = j.sent || {};
-          const k = { id: 't' + n, src: j.result.src, dur: j.result.dur, engine: (j.video || {}).engine || 'h3-fl2va', created: j.finished || new Date().toISOString(),
+          const k = { src: j.result.src, dur: j.result.dur, engine: (j.video || {}).engine || 'h3-fl2va', created: j.finished || new Date().toISOString(),
             job: j.id, warnings: j.warnings || [], sent: j.sent };
           if (sn.draft) { k.draft = true; k.steps = sn.steps; } if (sn.seed != null) k.seed = sn.seed;
-          c.video.takes = (c.video.takes || []).concat([k]); c.video.activeTake = k.id;
+          OPS.planAddTake(c, 'video', k, videoEngine());
         });
         setStatus($L('pl.videoDone', { name: c.label || c.id }), 'ok');
       }
@@ -211,13 +209,11 @@
     }
     const fr = c[j.which]; if (!fr || !j.result) return;
     if (!(fr.takes || []).some(k => k.src === j.result.src)) {
-      const n = (fr.takes || []).length + 1;
       change(() => {
-        c[j.which] = Object.assign(blankFrame(), c[j.which]);
-        const k = { id: 't' + n, src: j.result.src, engine: (j.image || {}).engine || 'codex', created: j.finished || new Date().toISOString(), job: j.id,
+        const k = { src: j.result.src, engine: (j.image || {}).engine || 'codex', created: j.finished || new Date().toISOString(), job: j.id,
           refs_ok: j.result.refs_ok, spec_coverage: j.result.spec_coverage, warnings: j.result.warnings || [], sent: j.sent };
         if (j.result.model) k.model = j.result.model;
-        c[j.which].takes = (c[j.which].takes || []).concat([k]); c[j.which].src = k.src; c[j.which].activeTake = k.id;
+        OPS.planAddTake(c, j.which, k);
       });
       setStatus($L(j.which === 'start_frame' ? 'pl.startDone' : 'pl.endDone', { name: c.label || c.id }), 'ok');
     }

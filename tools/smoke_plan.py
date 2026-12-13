@@ -168,10 +168,13 @@ def phase5(pg, pc):
         pg.fill(f'{vsec} textarea', prompt); pg.dispatch_event(f'{vsec} textarea', 'change'); saved(pg)
         pg.click(f'{vsec} .gen'); time.sleep(1.5)
         return pg.text_content(f'{vsec} .jobst')
+    before = set((h3 / 'inbox').glob('*.yaml'))
     t = ask('クロ がこちらを見て話す。', 'h3-ref2va')
-    check('声の参照がちょうど1つ' in t, f'声なしの ref2va は頼む前に止まる（{t}）')
+    check(pg.evaluate("$t('py.h3.ref2vaVoice')") in t and set((h3 / 'inbox').glob('*.yaml')) == before,
+          f'声なしの ref2va は頼む前に止まる（{t}）')
     t = ask('@import audio(here);\nクロ が話す。', 'h3-fl2va')
-    check('fl2va は声の参照を使えない' in t, f'声つきの fl2va は頼む前に止まる（{t}）')
+    check(pg.evaluate("$t('py.h3.fl2vaVoice')") in t and set((h3 / 'inbox').glob('*.yaml')) == before,
+          f'声つきの fl2va は頼む前に止まる（{t}）')
     before = set((h3 / 'inbox').glob('*.yaml'))
     t = ask('@import audio(here);\n@import char(kurochan) as クロ;\nクロ がこちらを見て、落ち着いた声で話す。', 'h3-ref2va')
     pg.wait_for_function(f"() => {{ const s = document.querySelector('{vsec} .jobst'); return s && /H3 の順番待ち|失敗/.test(s.textContent); }}", timeout=120000)

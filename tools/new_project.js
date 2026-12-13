@@ -29,17 +29,23 @@ const TEMPLATE = path.join(ROOT, 'templates', 'project');
 const FIRST_EFFECTS = ['subtitle', 'sprite', 'fade', 'grade'];  // effects_lib/common から写す
 const ASSET_DIRS = ['images', 'videos', 'sfx', 'bgm', 'music', 'voice', 'fonts', 'characters', 'overlays'];  // music：🎵 Suno の曲（採用したテイクの音・サイドカー）
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+const IGNORE = new Set(['.claude', '.vscode', 'desktop.ini', 'Thumbs.db', '.DS_Store']);
+
+// VS Code 起動時は、最初の 1 件が見つかれば大きなフォルダでもそこで読み終える。
+async function isEmpty(dir) {
+  for await (const entry of await fs.promises.opendir(dir)) if (!IGNORE.has(entry.name)) return false;
+  return true;
+}
 
 const today = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 
-// o: { dir, title, width, height, fps, duration, git（既定 true）, lang（'en'・'ja'。既定 'en'） } → { dir, timeline, files, git, notes }
+// o: { dir, inPlace（開いているフォルダに作る）, title, width, height, fps, duration, git（既定 true）, lang（'en'・'ja'。既定 'en'） } → { dir, timeline, files, git, notes }
 // 断る理由は鍵つきの例外（メッセージは日本語。サーバーは画面の言葉に直して返す）
 function create(o) {
   const lang = I18N.norm(o.lang), KE = I18N.keyedError;
   const dir = path.resolve(o.dir), id = path.basename(dir);
   if (!ID_RE.test(id)) throw KE('np.err.id', { id });
-  const IGNORE = new Set(['.claude', '.vscode', 'desktop.ini', 'Thumbs.db', '.DS_Store']);
-  const others = fs.existsSync(dir) ? fs.readdirSync(dir).filter(n => !IGNORE.has(n)) : [];
+  const others = (o.inPlace || fs.existsSync(dir)) ? fs.readdirSync(dir).filter(n => !IGNORE.has(n)) : [];
   if (others.length) throw KE('np.err.notEmpty', { dir, list: others.slice(0, 5).join('、') + (others.length > 5 ? ' …' : '') });
   // 大きさ・fps・長さ：作る前に確かめる（前は --width abc が width: null になり、奇数の大きさは書き出しのときに分かりにくいエラーで落ちた）
   const nums = {};
@@ -51,6 +57,26 @@ function create(o) {
     nums[k] = v;
   }
   const title = o.title || id, date = today();
+  // 既存の設定を読めないときは、作品のファイルを書き始める前に止める。
+  const claude = path.join(dir, '.claude'), sp = path.join(claude, 'settings.json');
+  const settingsStat = fs.lstatSync(sp, { throwIfNoEntry: false });
+  if (fs.lstatSync(claude, { throwIfNoEntry: false })?.isSymbolicLink() || (settingsStat && !settingsStat.isFile())) {
+    throw KE('np.err.settings', { file: sp });
+  }
+  let st = {};
+  if (settingsStat) {
+    try { st = JSON.parse(fs.readFileSync(sp, 'utf8').replace(/^\uFEFF/, '')); }
+    catch { throw KE('np.err.settings', { file: sp }); }
+  }
+  const isObject = v => v && typeof v === 'object' && !Array.isArray(v);
+  if (!isObject(st) || (st.hooks != null && !isObject(st.hooks)) ||
+      (st.hooks?.UserPromptSubmit != null && !Array.isArray(st.hooks.UserPromptSubmit))) {
+    throw KE('np.err.settings', { file: sp });
+  }
+  st.hooks = st.hooks || {}; st.hooks.UserPromptSubmit = st.hooks.UserPromptSubmit || [];
+  let had = false;
+  for (const g of st.hooks.UserPromptSubmit) for (const h of g.hooks || []) if (isHook(h.command)) { h.command = HOOK_CMD; had = true; }
+  if (!had) st.hooks.UserPromptSubmit.push({ hooks: [{ type: 'command', command: HOOK_CMD }] });
   const timelineName = `${id}.cut.json`;
   // 作品のファイルには Mittler の場所（絶対パス）を書かない（2026-11-13 パッケージ化。配布版の拡張は置き場に版の番号が入り、更新で変わる・作品をほかの PC に写すと合わない）。
   // PC ごとのもの（Mittler の場所・AI 用ガイドの写し・中継）は状態フォルダ .mittler/ に書く（server/project_env.js。作品を開くたびに書き直す）
@@ -75,12 +101,6 @@ function create(o) {
   for (const n of ['AGENTS.md', 'CLAUDE.md', 'README.md']) put(n, fill(fs.readFileSync(path.join(TEMPLATE, n), 'utf8')));  // AGENTS.md が本文、CLAUDE.md はそれを読み込む入口
   // Claude Code のフック：話しかけるたびに、編集画面の今（選んでいるもの・時刻）を Claude にそえる（状態フォルダの中継 .mittler/hook.py → Mittler の tools/mittler_state.py）。
   // 書き方は HOOK_CMD（絶対パスなし。下の説明）。.claude/settings.json がもうあれば（Claude Code で開いていたフォルダ）、ほかの設定は残してフックだけ足す
-  const hookCmd = HOOK_CMD, sp = path.join(dir, '.claude', 'settings.json');
-  let st = {}; try { st = JSON.parse(fs.readFileSync(sp, 'utf8')); } catch (e) { st = {}; }
-  st.hooks = st.hooks || {}; st.hooks.UserPromptSubmit = st.hooks.UserPromptSubmit || [];
-  let had = false;  // もうこのフックがあれば（前の絶対パス・相対パス・書きまちがい・古い名前の cc_state.py）、今の書き方に書き直す
-  for (const g of st.hooks.UserPromptSubmit) for (const h of g.hooks || []) if (isHook(h.command)) { h.command = hookCmd; had = true; }
-  if (!had) st.hooks.UserPromptSubmit.push({ hooks: [{ type: 'command', command: hookCmd }] });
   put(path.join('.claude', 'settings.json'), JSON.stringify(st, null, 2) + '\n');
   for (const n of FIRST_EFFECTS) put(path.join('effects', n + '.py'), fs.readFileSync(path.join(ROOT, 'effects_lib', 'common', n + '.py'), 'utf8'));
   for (const d of ASSET_DIRS) fs.mkdirSync(path.join(dir, 'assets', d), { recursive: true });
@@ -95,7 +115,11 @@ function create(o) {
   if (o.git !== false) {
     const g = (...a) => execFileSync('git', ['-c', `safe.directory=${dir.split(path.sep).join('/')}`, ...a], { cwd: dir, stdio: 'pipe', windowsHide: true }).toString();
     try {
-      g('init', '-q'); g('add', '-A'); git = 'init';
+      g('init', '-q');
+      // その場で作るときは元からあったエディタの設定をコミットに巻き込まない。
+      if (o.inPlace) g('add', '--', ...files.filter(f => !settingsStat || f !== '.claude/settings.json'));
+      else g('add', '-A');
+      git = 'init';
       try { g('commit', '-q', '-m', `新しい作品（Mittler の new_project で作成）：${title}`); git = 'committed'; }
       catch (e) { notes.push(I18N.tr(lang, 'np.note.noCommit')); }
     } catch (e) { notes.push(I18N.tr(lang, 'np.note.noGit', { err: String(e.message).split('\n')[0] })); }
@@ -121,4 +145,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { create, HOOK_CMD, isHook };
+module.exports = { create, isEmpty, HOOK_CMD, isHook };

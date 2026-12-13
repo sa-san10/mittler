@@ -1,6 +1,6 @@
 """書き出しボタンの動作確認（ヘッドレス、localhost だけ）。テスト用の写し（*.test.cut.json）で流すこと。サーバーの PC で本当に描く。
   <Playwright の python> -X utf8 tools\\smoke_export.py <URL> --timeline <*.test.cut.json> [--to 4] [--jobs 4] [--shot 画像]
-確かめること：書き出しの窓 → 一部（0〜--to 秒）で書き出す → 進み具合が出る → output/ に MP4（長さが合う）→ 再生用の WebM ができて preview.proxy に入る
+確かめること：書き出しの窓 → 一部（0〜--to 秒）で書き出す → 進み具合が出る → output/ に MP4（長さが合う）→ 再生用の動画ができて preview.proxy に入る
 → もう一度（全体）書き出して描いている途中で「止める」→ 止まる → 取り消しでタイムラインが最初と同じ。
 サーバーがほかの PC（Remote-SSH でつなぐ描く PC）で動いていて、このPCからポートを転送して試すとき：--remote-project <向こうのプロジェクトのフォルダ> --host <PC> [--remote-ffprobe <向こうの ffprobe>]
 （タイムラインはサーバーの API で読み、ファイルは --host の PC に ssh で確かめる。テストの道具。Mittler 自身は ssh しない）
@@ -69,6 +69,12 @@ def saved(pg):
     return read_tl()
 
 
+if not R:
+    # 前の異常終了で印が残っても、次の書き出しは成功する。
+    stale = tlf.parent / 'output' / (name + '.mp4.cancel')
+    stale.parent.mkdir(exist_ok=True)
+    stale.touch(exist_ok=False)
+
 with sync_playwright() as p:
     b = p.chromium.launch(headless=True)
     pg = b.new_page(viewport={'width': 1600, 'height': 940})
@@ -90,6 +96,8 @@ with sync_playwright() as p:
         time.sleep(0.5)
     print('states', sorted(seen), 'progress samples', pct[:3], '…', pct[-3:], f'{time.time() - t0:.0f}s')
     check(j['state'] == 'done', f"一部を書き出せた（{j['state']} {j.get('error', '')[:300]}）")
+    if not R:
+        check(not stale.exists(), '前回の停止指示を消した')
     if j['state'] == 'done':
         r = j['result']
         print('result', {k: r.get(k) for k in ('path', 'bytes', 'where', 'proxy')})
@@ -99,19 +107,26 @@ with sync_playwright() as p:
         st = probe(r['path'], 'stream=codec_type').split()
         check('video' in st and 'audio' in st, f'映像と音がある {st}')
         tl = saved(pg)
-        check(r.get('proxy') and tl.get('preview', {}).get('proxy') == r['proxy'] and exists(r['proxy']), f"再生用の WebM が preview.proxy に入った（{r.get('proxy')}）")
-        check(pg.evaluate("document.getElementById('proxy').getAttribute('src')") == '/project/' + r['proxy'], '再生用の動画を読み込み直した')
+        check(r.get('proxy') and tl.get('preview', {}).get('proxy') == r['proxy'] and exists(r['proxy']), f"再生用の動画が preview.proxy に入った（{r.get('proxy')}）")
+        src = pg.evaluate("document.getElementById('proxy').getAttribute('src')") or ''
+        check(src.startswith('/project/' + r['proxy'] + '?r=') and src.split('?r=')[-1].isdigit() and not pg.evaluate('S.proxyStale'),
+              f'再生用の動画を新しい URL で読み込み直した（{src}）')
         if a.shot:
             pg.screenshot(path=a.shot)
     # 全体を書き出して、描いている途中で止める
     pg.click('#exportPanel [data-x=again]'); pg.evaluate(ADV); pg.fill('#xName', name + '_cancel'); pg.uncheck('#xProxy'); pg.fill('#xJobs', str(a.jobs))
     pg.click('#exportPanel [data-x=start]')
-    pg.wait_for_function("() => window.MITTLER_EXPORT.job.state === 'rendering' && window.MITTLER_EXPORT.job.done > 0", timeout=300000)
+    # 短い動画は最初の進捗通知までに全コマを描き終わることがある。
+    pg.wait_for_function("() => window.MITTLER_EXPORT.job.state !== 'preparing'", timeout=300000)
+    state = pg.evaluate('window.MITTLER_EXPORT.job.state')
+    if state != 'rendering':
+        raise AssertionError(f'書き出し中に停止できない（{state}）')
     pg.click('#exportPanel [data-x=cancel]')
     pg.wait_for_function("() => ['cancelled', 'done', 'error'].includes(window.MITTLER_EXPORT.job.state)", timeout=120000)
     j = pg.evaluate('window.MITTLER_EXPORT.job')
     check(j['state'] == 'cancelled', f"途中で止められる（{j['state']}）")
-    check(not exists('output/' + name + '_cancel.mp4') or bool(R), '止めたものは持ってこない')
+    check(not exists('output/' + name + '_cancel.mp4'), '止めた書き出しの出力が残らない')
+    check(not exists('output/' + name + '_cancel.mp4.cancel'), '処理済みの停止指示が残らない')
     while pg.evaluate('window.MITTLER_EDITOR.undo.length') > 0:
         pg.click('#undo')
     tl = saved(pg)

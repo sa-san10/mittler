@@ -832,6 +832,12 @@ def _render(W, H, build, samples, bg):
                 ctx.enable(moderngl.DEPTH_TEST)
                 items = [dict(it, _ra=fl['reflect']) for it in sc.meshes if it['reflect']]
                 _draw_meshes(ctx, sc, vp, items, reflect_plane=fl['y'], tex_cache=tex_cache)
+                # 映り込みと床を同じ描画先に重ねる。連続描画でも境界の画素がぶれないよう同期する。
+                if items:
+                    if ctx.version_code >= 420:
+                        ctx.memory_barrier(moderngl.FRAMEBUFFER_BARRIER_BIT)
+                    else:
+                        ctx.finish()
             # 床は深さも書く（映した物は床の面の向こうにあるので、床がいつも手前。床の上の物は、このあと深さで決まる）
             ctx.enable(moderngl.DEPTH_TEST)
             pf = _prog(ctx, 'floor')

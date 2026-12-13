@@ -306,7 +306,7 @@ def _audio_cache_key(tl, root, t0, t1, mixer, pk):
             except OSError:
                 fst = None
             entries.append([tr.get('gain', 0.0), c, fst])
-    payload = {'v': 1, 'mixer': mixer, 'pk': pk, 't0': round(float(t0), 6), 't1': round(float(t1), 6), 'dur': tl.get('duration'), 'e': entries}
+    payload = {'v': 2, 'root': str(root), 'mixer': mixer, 'pk': pk, 't0': float(t0), 't1': float(t1), 'dur': tl.get('duration'), 'e': entries}
     return hashlib.sha1(json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode('utf-8')).hexdigest()[:24]
 
 

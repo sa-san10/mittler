@@ -346,6 +346,8 @@ TESTS = {'B3': b3, 'B11': b11, 'B4': b4, 'B5': b5, 'B16': b16}
 def main():
     work = Path(opt('--work')).resolve() if opt('--work') else None
     only = set(opt('--only').upper().split(',')) if opt('--only') else None
+    if only and only.difference(TESTS):
+        sys.exit('Unknown --only: ' + ', '.join(sorted(only.difference(TESTS))))
     tmp = None
     if work is None:
         tmp = tempfile.mkdtemp(prefix='mittler_bugsui_')

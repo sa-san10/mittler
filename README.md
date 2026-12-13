@@ -10,7 +10,9 @@ English | [日本語](README.ja.md)
 **Mittler** is a video editor extension for VS Code designed to work alongside an AI agent (such as Claude Code).
 It lets you inspect and edit timelines and Python effects created by your agent directly on a timeline UI in VS Code, and ask the agent for changes while looking at the exact frame.
 
-> **Alpha (0.9.x)**: Mittler is actively used for the author's own productions, but features, file formats, and settings may still change, and rough edges remain. Keep your projects under Git version control.
+Open **Settings → Generation sources** to check local tools or [register a connector](docs/生成エンジン.md). Give it a name, instructions for your AI agent and a destination. You can then ask the agent to generate music using that name and place it on the music track. The agent needs access to the selected service.
+
+> **Alpha (0.10.x)**: Mittler is actively used for the author's own productions, but features, file formats, and settings may still change, and rough edges remain. Keep your projects under Git version control.
 >
 > **Environment**: **Windows only** (see [docs/インストールガイド.md](docs/インストールガイド.md), section 12). Separate Node.js installation is not required (it uses VS Code's built-in Node), and there are no npm dependencies. The editor UI is available in English and Japanese; detailed documentation is in Japanese.
 
@@ -99,6 +101,7 @@ Ensure **VS Code, Python 3.12 or later, ffmpeg (full build), and Git** are insta
 
 Create a new project folder from `templates/` using any of the following:
 
+- Open one empty, trusted folder in VS Code and click **Mittler: Create Project Here** on the status bar. This uses the folder name as the title and opens the timeline in the same window. Start the name with a letter or digit and use only ASCII letters, digits, `-` and `_`.
 - Click **＋ New** in the editor's top bar
 - Open the VS Code Command Palette (`Ctrl+Shift+P`) → **Mittler: New Project**
 - Open an empty folder and ask your agent to start a new Mittler project (Claude Code skill)
@@ -124,7 +127,7 @@ The first line of output prints the editor URL with its session token.
   ```powershell
   tools\mittler.cmd node tools\new_project.js <folder> --title test
   ```
-- **Smoke tests**: Run `tools\smoke_*.py` (see [docs/スターターガイド（AI用）.md](docs/スターターガイド（AI用）.md), section 7 for each script's scope and prerequisites).
+- **Smoke tests**: Follow the [development rules](docs/AI/本体開発.md) and [test guide](docs/AI/テスト.md) to choose checks for your changes. `tools/smoke_editor.py` creates disposable projects for browser tests.
 
 ## Environment & Rendering Settings
 

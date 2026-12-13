@@ -5,6 +5,7 @@
   "command.openInBrowserUrl": "Mittler: 編集画面の URL をコピー",
   "command.reopenAsText": "Mittler: JSON として開く",
   "command.newProject": "Mittler: 新しい作品を作る",
+  "command.initProjectHere": "Mittler: ここに作品を作る",
   "command.setup": "Mittler: 初期設定",
   "welcome.explorer": "Mittler（動画エディタ）の作品を始める：\n[Mittler: 新しい作品を作る](command:mittler.newProject)",
   "config.language.description": "編集画面の表示言語です（en: 英語、ja: 日本語）。編集画面の上部バー右端の切り替えからも変更でき、変更するとこの設定に保存されます。コマンド名やこの設定の説明は VS Code の表示言語に従います。",

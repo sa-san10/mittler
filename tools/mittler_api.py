@@ -8,6 +8,10 @@
 ■ 状態
   status                                  サーバーが動いているか・ジョブ係・ジョブの数
   jobs                                    生成のジョブの一覧
+  connectors                              名前で頼めるカスタムコネクタの一覧
+  connector <名前> [--prompt 文] [--at 秒] [--track ID] [--clip ID]
+                                          AI 用の接続手順・依頼 ID・受け取り用フォルダを取得（生成はまだしない）
+  connector-receive <依頼ID> --src result.wav  AI の取得したファイルを指定の受け取り先へ。拡張子は依頼に合わせる
 ■ 生成（🎬 動画化予定。生成は外に送る・計算機を使うので、先にユーザーに一言）
   image <予定> start_frame|end_frame [--engine codex|openai|nanobanana] [--model M] [--quality Q]
                                           開始・終了の絵を生成（エンジンは絵の欄の engine → 設定 mittler.image.engine → Codex。
@@ -372,7 +376,8 @@ def main():
     ap.add_argument('--engine', default='', choices=['', 'codex', 'openai', 'nanobanana'], help='image・gen-image：絵のエンジン（この 1 回だけ。いつもなら絵の欄の engine → 作品の settings.image_engine）')
     ap.add_argument('--model', default='', help='image：OpenAI のモデル（gpt-image-2.5-sunburst・gpt-image-2.5-flare・gpt-image-2 …）か Nano Banana のモデル（gemini-3-pro-image・gemini-nano-banana-2.1 …）')
     ap.add_argument('--quality', default='', choices=['', 'auto', 'low', 'medium', 'high', 'xhigh', 'max', '1K', '2K', '4K', '1k', '2k', '4k'], help='image：OpenAI の品質か Nano Banana の解像度（1K・2K・4K）')
-    ap.add_argument('--prompt', default='', help='gen-image：プロンプト')
+    ap.add_argument('--prompt', default='', help='gen-image・connector：プロンプト')
+    ap.add_argument('--clip', default='', help='connector：セリフまたは動画化予定のクリップ ID')
     ap.add_argument('--prompt-file', default='', help='gen-image：プロンプトのファイル')
     ap.add_argument('--ref', action='append', default=[], help='gen-image：参照画像（作品からの相対。いくつでも）')
     ap.add_argument('--size', default='', help='gen-image：大きさ WxH（OpenAI。両辺 16 の倍数。既定は作品の動画の比）')
@@ -405,6 +410,15 @@ def main():
         out(a, api.call('/api/op', {'op': name, 'args': args}, timeout=timeout))
 
     # ---- 状態・生成（前からのもの）----
+    if cmd == 'connectors':
+        out(a, api.call('/api/connectors'))
+    if cmd == 'connector':
+        need(1, 'connector <名前> [--prompt 文] [--at 秒] [--track トラックID] [--clip クリップID]')
+        out(a, api.call('/api/connectors', {'action': 'prepare', 'name': A[0], 'prompt': a.prompt,
+                                           'at': a.at, 'track': a.track, 'clip': a.clip}))
+    if cmd == 'connector-receive':
+        need(1, 'connector-receive <依頼ID> --src result.wav')
+        out(a, api.call('/api/connectors', {'action': 'receive', 'id': A[0], 'src': a.src}, timeout=120))
     if cmd == 'status':
         st = api.call('/api/status')
         j = api.call('/api/jobs')

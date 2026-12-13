@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Mittler</title>
-<link rel="stylesheet" href="editor.css"></head>
+<link rel="stylesheet" href="editor.css"><link rel="stylesheet" href="preferences.css"></head>
 <body>
 <!-- 画面の言葉は editor/i18n/en.json・ja.json（data-i18n＝文字・data-i18n-title・-ph・-aria の鍵。editor/i18n.js が入れる。英語と日本語を上のバーの #langSel で切り替える） -->
 <header id="bar">
@@ -24,6 +24,7 @@
   <span class="gap"></span>
   <button id="fit" data-i18n-title="bar.fit.tip" data-i18n="bar.fit"></button>
   <label class="zoom"><span data-i18n="bar.zoom"></span> <input id="zoom" type="range" min="0" max="6" step="0.01" value="3.7"></label>
+  <button id="prefsBtn" class="ib" data-i18n-title="prefs.title" data-i18n-aria="prefs.title"><i class="ic" data-ic="settings" aria-hidden="true"></i><span class="lb opt" data-i18n="prefs.title"></span></button>
   <span id="langSel" class="langSel" role="group" data-i18n-title="bar.lang.tip" data-i18n-aria="bar.lang.tip"></span>
 </header>
 <main id="top">
@@ -73,4 +74,6 @@
 <script src="music.js"></script>
 <script src="newproject.js"></script>
 <script src="remote.js"></script>
+<dialog id="prefs" aria-labelledby="prefsTitle"></dialog>
+<script src="preferences.js"></script>
 </body></html>

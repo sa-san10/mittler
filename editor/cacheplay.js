@@ -12,7 +12,7 @@
   // 既定は切。ボタンで入にしたら覚える（'0'）
   C.off = (() => { try { return localStorage.getItem('cc.bakeOff') !== '0'; } catch (e) { return true; } })();
   const stampNow = () => `${S.edits}:${S.ver}`;
-  const url = k => `/api/cframe?k=${k}&token=${TOKEN}`;
+  const url = k => `/api/cframe?k=${k}&v=${C.map.epoch || 0}&token=${TOKEN}`;
 
   async function refresh() {
     if (C.refreshing || !S.tl) return;
@@ -21,11 +21,16 @@
     try {
       const r = await api(`/api/cachemap?from=0&to=${dur()}`, { cache: 'no-store' });
       const j = await r.json();
-      if (j && Array.isArray(j.keys)) { C.map = j; C.stamp = stamp; C.bake = j.bake || null; drawBar(); showBtn(); }
+      if (stamp === stampNow() && j && Array.isArray(j.keys)) {
+        if (C.stamp !== stamp || C.map?.epoch !== j.epoch) stopPlay();
+        else for (const [i, item] of C.imgs) if (item.key !== j.keys[i]) discard(item);
+        C.map = j; C.stamp = stamp; C.bake = j.bake || null; drawBar(); showBtn();
+      }
     } catch (e) { }
     finally { C.refreshing = false; }
     clearTimeout(C.timer);
-    if (C.bake && C.bake.state === 'running') C.timer = setTimeout(refresh, POLL_MS);  // 裏で描いているあいだは、印を伸ばしていく
+    if (stamp !== stampNow()) C.timer = setTimeout(refresh, 100);  // 取得中に編集されたら最新の地図を取り直す
+    else if (C.bake && C.bake.state === 'running') C.timer = setTimeout(refresh, POLL_MS);  // 裏で描いているあいだは、印を伸ばしていく
   }
   const fresh = () => C.map && C.stamp === stampNow();
 
@@ -82,65 +87,67 @@
     const g = C.gen;
     while (C.inflight < MAX_CONC && C.q.length) {
       const item = C.q.shift();
-      if (!C.imgs.has(item.j) || C.imgs.get(item.j) !== item.im) continue;
+      if (C.imgs.get(item.j) !== item) continue;
       C.inflight++;
       const done = () => {
-        if (C.gen === g) { C.inflight = Math.max(0, C.inflight - 1); pumpImgs(); }
+        item.im.onload = item.im.onerror = null;
+        if (C.gen === g) { C.inflight--; queueMicrotask(pumpImgs); }
         if (item.resolve) item.resolve();
       };
       item.im.onload = done;
       item.im.onerror = done;
-      item.im.src = item.src;
+      item.im.src = url(item.key);
     }
   }
-  function enqueueImg(j, key, wantPromise) {
-    let im = C.imgs.get(j);
-    if (im) return wantPromise ? (im.complete ? Promise.resolve() : im.decode().catch(() => { })) : null;
-    im = new Image();
-    C.imgs.set(j, im);
-    const src = url(key);
-    let p = null;
-    if (wantPromise) {
-      p = new Promise(resolve => {
-        C.q.push({ j, im, src, resolve: () => { im.decode().catch(() => { }).finally(resolve); } });
-      });
-    } else {
-      C.q.push({ j, im, src, resolve: null });
+  function discard(item) {
+    C.imgs.delete(item.j);
+    // シークで読み込み中の画像を捨てたときも、占有中の接続枠を必ず返す。
+    const done = item.im.onload;
+    item.im.onload = item.im.onerror = null;
+    if (done) { item.im.removeAttribute('src'); done(); }
+    else if (item.resolve) item.resolve();
+  }
+  function enqueueImg(j, key, wait) {
+    let item = C.imgs.get(j);
+    if (!item) {
+      item = { j, key, im: new Image() };
+      C.imgs.set(j, item);
+      C.q.push(item);
+      pumpImgs();
     }
-    pumpImgs();
-    return p;
+    if (!wait) return null;
+    const im = item.im;
+    // キュー内でまだ src の無い Image も complete になる。実際の読み込みを待つ。
+    if (!item.ready) {
+      const loaded = im.src && im.complete ? Promise.resolve() : new Promise(resolve => { item.resolve = resolve; });
+      item.ready = loaded.then(() => im.naturalWidth ? im.decode().catch(() => { }) : undefined);
+    }
+    return item.ready;
   }
   // 再生中の 1 コマ：ためてあれば（読めていれば）出して true、ためていなければ false（呼ぶ側が描画サーバーに頼む）
   function show(t) {
-    if (!C.map) return false;
+    if (!fresh()) return false;
     const { fps, n0, keys } = C.map, i = Math.round(t * fps) - n0, k = keys[i];
     const lo = i - 5, hi = Math.min(keys.length, i + PRELOAD);
-    for (const [j, im] of C.imgs) {
-      if (j < lo || j > hi + 10) {
-        if (!im.complete) { im.onload = im.onerror = null; im.src = ''; }
-        C.imgs.delete(j);
-      }
-    }
+    for (const [j, item] of C.imgs) if (j < lo || j > hi + 10) discard(item);
     for (let j = Math.max(0, i); j < hi; j++) {  // 先読み（同時接続 MAX_CONC=4 で制御）
       if (keys[j] && !C.imgs.has(j)) enqueueImg(j, keys[j], false);
     }
     if (!k) return false;
-    const im = C.imgs.get(i);
-    if (im && im.complete && im.naturalWidth) { const img = $('frameImg'); if (img.getAttribute('src') !== im.src) img.src = im.src; img.hidden = false; }
+    const im = C.imgs.get(i)?.im;
+    if (!im || !im.complete || !im.naturalWidth) return false;
+    const img = $('frameImg'); if (img.src !== im.src) img.src = im.src; img.hidden = false;
     return true;
   }
   function stopPlay() {
     C.gen++; C.q = []; C.inflight = 0;
-    for (const im of C.imgs.values()) {
-      if (!im.complete) { im.onload = im.onerror = null; im.src = ''; }
-    }
-    C.imgs.clear();
+    for (const item of C.imgs.values()) discard(item);
   }
   // ▶ の前に、再生位置から先 PRIME_S 秒のためた絵を読み込んで（JPEG を絵にする decode まで）待つ（最大 PRIME_MS）。
   // 待たずに時計と音を動かすと、先読みが追いつくまで最初のコマが前の絵のまま止まって見えた（2026-11-29）
   const PRIME_S = 0.5, PRIME_MS = 1500;
   function prime(t) {
-    if (!C.map) return Promise.resolve();
+    if (!fresh()) return Promise.resolve();
     const { fps, n0, keys } = C.map, i = Math.round(t * fps) - n0, b = Math.min(keys.length, i + Math.max(1, Math.round(PRIME_S * fps)));
     const ps = [];
     for (let j = Math.max(0, i); j < Math.min(keys.length, i + PRELOAD); j++) {
@@ -182,8 +189,13 @@
     return (i >= 0 && i < keys.length && keys[i]) ? keys[i] : null;
   }
   const prev = window.MITTLER_ON_CHANGE;
-  window.MITTLER_ON_CHANGE = kinds => { if (prev) prev(kinds); C.lastInput = Date.now(); clearTimeout(C.timer); C.timer = setTimeout(refresh, 1500); };
-  window.MITTLER_CACHE = { refresh, drawBar, canPlay, show, stopPlay, prime, setOff, keyAt, state: () => ({ map: C.map, fresh: fresh(), bake: C.bake, off: C.off }) };
+  window.MITTLER_ON_CHANGE = kinds => {
+    if (prev) prev(kinds);
+    const cleared = kinds.includes('cache-clear');
+    if (cleared) { stopPlay(); C.map = null; drawBar(); }
+    C.lastInput = Date.now(); clearTimeout(C.timer); C.timer = setTimeout(refresh, cleared ? 0 : 1500);
+  };
+  window.MITTLER_CACHE = { refresh, drawBar, canPlay, show, stopPlay, prime, setOff, keyAt, url, state: () => ({ map: C.map, fresh: fresh(), bake: C.bake, off: C.off }) };
   if (window.MITTLER_I18N) MITTLER_I18N.onChange(() => { showBtn(); drawBar(); });  // 言葉を切り替えたら入れ直す
   showBtn();
   setTimeout(refresh, 1500);

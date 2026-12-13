@@ -75,10 +75,70 @@ def main():
             check(not ok_play, 'ためていない区間からは、ためた絵では流さない')
             br.close()
         # 差分書き出し（API）：直していない区間はためた絵から（裏で描いた続きも、上で止めていなければためてある）
-        r = SA.api(proj, 'export', '--wait', '--no-proxy', '--name', 'cp1')
+        r = SA.api(proj, 'export', '--wait', '--name', 'cp1')
         st = SA.api(proj, 'export-status')
         cached = st.get('cached')
         check(r.get('ok') and cached and 270 <= cached < 360, f'書き出しは、ためた絵を使う（{cached} / 360）')
+        check(r.get('result', {}).get('proxy'), '書き出し版の再生用動画を作った')
+        with sync_playwright() as p:
+            br = p.chromium.launch()
+            pg = br.new_page()
+            pg.on('pageerror', lambda e: errs.append(str(e)))
+            pg.goto(srv.url)
+            pg.wait_for_function(SA.READY, timeout=120000)
+            ev = pg.evaluate
+            pg.wait_for_function('() => MITTLER_CACHE.canPlay(0)', timeout=30000)
+            ev('() => seek(5)')
+            pg.wait_for_function('() => S.exactT === 5 && !!S.exactKey')
+            ev('() => MITTLER_STATE.push()')
+            state = json.loads((proj / '.mittler/state.json').read_text(encoding='utf-8'))
+            shown = pg.request.get(ev("() => $('frameImg').src")).body()
+            check(state.get('frame_image_t') == 5 and not state.get('frame_image_old')
+                  and (proj / '.mittler/current_frame.jpg').read_bytes() == shown, 'キャッシュで止めた絵と AI に渡す絵・時刻が一致する')
+            # 読み込みが終わる前に離れた位置へ飛んでも、同時接続の枠を使い切らない
+            ev('() => { MITTLER_CACHE.show(1); MITTLER_CACHE.show(8); }')
+            pg.wait_for_function('() => MITTLER_CACHE.show(8)', timeout=5000)
+            check(ev("() => $('frameImg').src.includes(MITTLER_CACHE.keyAt(8))"), '先読み中に飛んでも新しい位置の絵が出る')
+            ev('() => MITTLER_CACHE.stopPlay()')
+            ev('() => { seek(0); setPlaying(true); }')
+            pg.wait_for_function("() => S.cachePlay && S.t > 0.2 && $('frameImg').src.includes('/api/cframe')")
+            # テスト映像を再生中に外から隠す。先読み中の絵も、書き出し済みの動画もテスト映像のまま。
+            tl = json.loads(tlf.read_text(encoding='utf-8'))
+            for tr in tl['tracks']:
+                if tr['kind'] == 'video':
+                    tr['hidden'] = True
+            tlf.write_text(json.dumps(tl, ensure_ascii=False, indent=1) + '\n', encoding='utf-8', newline='\n')
+            pg.wait_for_function("() => S.tl.tracks.filter(tr => tr.kind === 'video').every(tr => tr.hidden)")
+            check(ev('() => S.playing && !MITTLER_CACHE.show(S.t)'), '外部編集の直後に古い先読み画像を使わない')
+            black = """() => {
+                const im = $('frameImg'), ctx = document.createElement('canvas').getContext('2d');
+                if (!S.playing || S.t < 0.6 || im.hidden || !im.complete || !im.naturalWidth) return false;
+                ctx.drawImage(im, 0, 0, 1, 1);
+                return Math.max(...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)) < 10;
+            }"""
+            pg.wait_for_function(black, timeout=3500)
+            check(True, '再生を続けたまま編集後の黒い画面に切り替わる')
+            ev('() => setPlaying(false)')
+            pg.wait_for_function('() => MITTLER_CACHE.state().fresh', timeout=30000)
+            ev('() => { seek(4); setPlaying(true); }')
+            check(ev("() => S.noProxy && $('proxy').paused"), 'キャッシュがない区間で再生し直しても古い動画には戻らない')
+            pg.reload()
+            pg.wait_for_function(SA.READY, timeout=120000)
+            check(ev('() => S.proxyStale'), '画面を開き直しても書き出し版が古いと分かる')
+            r = SA.api(proj, 'export', '--wait', '--name', 'cp1')
+            pg.wait_for_function("() => !S.proxyStale && $('proxy').src.includes('?r=')", timeout=15000)
+            check(r.get('ok'), '同名で再出力すると、新しいプロキシを使える')
+            ver = ev('() => S.assetVer')
+            shutil.copy(proj / 'assets/frames/plan_1_start_t1.png', proj / 'assets/frames/unrelated.png')
+            pg.wait_for_function('v => S.assetVer > v', arg=ver)
+            check(not ev('() => S.proxyStale'), '未使用の画像を追加しても書き出し版を使える')
+            pg.wait_for_function('() => MITTLER_CACHE.canPlay(4)')
+            ev('() => { seek(4); setPlaying(true); }')
+            pg.wait_for_function('() => S.cachePlay && S.t > 4.2')
+            cleared = SA.api(proj, 'frame-cache', 'clear')
+            pg.wait_for_function("() => !S.cachePlay && !MITTLER_CACHE.keyAt(4) && !document.querySelector('#ruler .cbar')")
+            check(cleared.get('ok') and ev('() => S.playing'), 'キャッシュ削除後は印と先読みを捨てて再生を続ける')
+            br.close()
         r = SA.api(proj, 'export', '--wait', '--no-proxy', '--no-cache', '--name', 'cp2')
         st = SA.api(proj, 'export-status')
         check(r.get('ok') and not st.get('cached'), f"--no-cache なら全部描く（{st.get('cached')}）")

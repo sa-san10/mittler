@@ -14,6 +14,7 @@ const ENV0_CACHE_DIR = process.env.MITTLER_CACHE_DIR || '';  // 起動したと�
 const ATOMIC = require('./atomic');  // ファイルの置きかえ（rename）：開かれていて失敗したら短く待ってやり直す
 const I18N = require('./i18n');     // 画面の言葉（英語・日本語。辞書は editor/i18n/*.json）
 const OPS = require('../editor/ops');  // 編集画面のボタンと API で同じタイムラインの書きかえ（1か所。2026-11-15）
+const preferences = require('./preferences');
 // 🎬 生成のエンジン → アダプタの対応表（1か所。ジョブ係 tools/jobs.py も同じものを読む。エンジンの一覧と足し方は docs/生成エンジン.md）
 const ENGINES = JSON.parse(fs.readFileSync(path.join(ROOT, 'tools', 'engines.json'), 'utf8'));
 const MIME = {
@@ -365,7 +366,8 @@ function start(opts) {
     return { ok: true, id: pid, name: ent.name, style: sk, style_label: label };
   }
   // ---- 編集画面の状態を Claude に（状態フォルダの state.json と、止めたときの1コマ current_frame.jpg）----
-  let lastFrame = null;
+  let lastFrame = null, frameEpoch = 0;
+  const previewFile = k => path.join(cacheRoot(), 'cache', 'frames', k.slice(0, 2), k + '.p.jpg');
   const FRAME_HEADERS = ['x-mittler-t', 'x-mittler-ms', 'x-mittler-loads', 'x-mittler-prof', 'x-mittler-cache'];  // 描画サーバーの応答ヘッダのうち、編集画面へそのまま渡すもの（x-mittler-prof は prof=1 の計測のときだけ。x-mittler-cache はディスクにためた絵のとき）
   const live = { busy: false, wait: null };  // プレビューの絵（/api/frame?live=1）：描いている1枚と、待っている最新の1枚
   async function runLive(job) {
@@ -395,10 +397,20 @@ function start(opts) {
     fs.mkdirSync(stateDir(), { recursive: true });
     st.open = true; st.saved = new Date().toISOString(); st.project_dir = project; st.timeline_file = timelineFile;
     st.render_on = WHERE;
-    if (st.frame_t != null && lastFrame && Math.abs(lastFrame.t - st.frame_t) < 1e-6) {
-      const f = path.join(stateDir(), 'current_frame.jpg'), tmp = f + '.part';
-      fs.writeFileSync(tmp, lastFrame.body); ATOMIC.replace(tmp, f);
-      st.frame_image = STATE_NAME + '/current_frame.jpg'; st.frame_image_t = lastFrame.t;
+    try {
+      const names = connectors.custom().filter(c => c.enabled).map(c => c.name);
+      if (names.length) st.connectors = names; else delete st.connectors;
+    } catch { delete st.connectors; }
+    let body = null;
+    if (st.frame_t != null) {
+      // /api/cframe はブラウザだけで表示できるため lastFrame を更新しない。表示した鍵から直接読む。
+      if (typeof st.frame_key === 'string' && /^[0-9a-f]{40}$/.test(st.frame_key)) {
+        try { body = fs.readFileSync(previewFile(st.frame_key)); } catch (e) { }
+      } else if (lastFrame && Math.abs(lastFrame.t - st.frame_t) < 1e-6) body = lastFrame.body;
+    }
+    if (body) {
+      ATOMIC.write(path.join(stateDir(), 'current_frame.jpg'), body, '.part');
+      st.frame_image = STATE_NAME + '/current_frame.jpg'; st.frame_image_t = st.frame_t;
     } else {
       try { const o = JSON.parse(fs.readFileSync(path.join(stateDir(), 'state.json'), 'utf8')); if (o.frame_image) { st.frame_image = o.frame_image; st.frame_image_t = o.frame_image_t; st.frame_image_old = true; } } catch (e) { }
     }
@@ -459,6 +471,8 @@ function start(opts) {
   const toolsPython = () => opts.python || DEF.toolsPython;
   // VOICEVOX のエンジン：PC の設定（mittler.voicevox.url・--voicevox-url）か既定（このPCの 127.0.0.1:50021）。TTS にも渡す（クリップの voicevox.url があればそちらが勝つ）
   const voicevoxUrl = () => String(opts.voicevoxUrl || DEF.voicevoxUrl).replace(/\/+$/, '');
+  const connectors = require('./connectors').create({ opts, engines: ENGINES, pih3Dir, toolsPython, voicevoxUrl, error: KE });
+  const receivers = require('./receivers').create({ project, timelineFile, stateDir, readTimeline, withTimeline, opsEnvFor, run, notify, error: KE });
   // 🏆 マスター書き出し（機能追加案03 v2）の設定：PC の設定（VS Code の mittler.master.*・単体の --esrgan など）→ 既定（server/defaults.js の master）。
   // 空（''・null）だけを「設定なし」とみなす（outHeight の 0＝4K のまま納品 は設定として使う）
   function masterCfg() {
@@ -674,6 +688,25 @@ function start(opts) {
   const tl0 = readTimeline();
   if (!NAMES.formatOk(tl0.format)) throw KE('srv.badFormat', { f: tl0.format || $t('srv.none') });
   const log = m => console.error('[mittler]', m);
+  // 書き出し後に preview 自体を書き加えるので、更新時刻ではなく、そのほかの中身を比べる。
+  // 開き直しても古い動画に戻らないよう、正本とは別に作品の状態フォルダに記録する。
+  const proxyRecord = path.join(stateDir(), 'proxy_' + crypto.createHash('sha1').update(path.basename(timelineFile)).digest('hex') + '.json');
+  const proxyHash = tl => crypto.createHash('sha256').update(JSON.stringify({ ...tl, preview: undefined })).digest('hex');
+  let proxyBase = null, mediaRevision = 0;
+  try { proxyBase = JSON.parse(fs.readFileSync(proxyRecord, 'utf8')); } catch (e) { }
+  function saveProxyBase(proxy, hash) {
+    proxyBase = { proxy, hash };
+    try {
+      fs.mkdirSync(stateDir(), { recursive: true });
+      ATOMIC.write(proxyRecord, JSON.stringify(proxyBase));
+    } catch (e) { log('再生用動画の記録を保存できない: ' + e.message); }
+  }
+  function proxyStale(tl) {
+    const proxy = tl.preview && tl.preview.proxy;
+    return !!(proxy && proxyBase && (proxyBase.proxy !== proxy || proxyBase.hash !== proxyHash(tl)));
+  }
+  // 旧版で作った再生用動画は、初めて開いたときの内容を基準にする。
+  if (tl0.preview && tl0.preview.proxy && !proxyBase) saveProxyBase(tl0.preview.proxy, proxyHash(tl0));
   // ssh のモードの設定が残っている作品（render.host・render.remote）：使わずに、このPCで描く。止めずに、ログに1度だけ知らせる
   const r0 = tl0.render || {};
   if ((r0.host || r0.remote) && !warnedSsh.has(timelineFile)) {
@@ -871,9 +904,15 @@ function start(opts) {
     j.result = { summary: res.summary, data: res.data, sec: res.sec, where: WHERE, files: Object.fromEntries(Object.entries(res.files || {}).map(([k, f]) => [k, `${j.out}/${f}`])) };
     log(`解析: できた ${j.kind} ${j.clip} → ${j.out}（${res.summary}・${res.sec}秒）`); notify('asset');
   }
+  function beginRendering(rOut) {
+    // Python の起動中に届いた停止要求を前回の印と取り違えないよう、ここでだけ消す。
+    fs.mkdirSync(path.dirname(rOut), { recursive: true });
+    fs.rmSync(rOut + '.cancel', { force: true });
+    exportJob.state = 'rendering';
+  }
   async function runExport(o) {
     if (o.master) return runMaster(o);
-    const tl = readTimeline(), fps = tl.fps || 30;
+    const tl = readTimeline(), fps = tl.fps || 30, revision = mediaRevision;
     const t0 = Math.max(0, +o.from || 0), t1 = Math.min(tl.duration, o.to != null && o.to !== '' ? +o.to : tl.duration);
     if (!(t1 > t0)) throw KE('srv.badRange');
     const name = String(o.name || 'export').replace(/[\\/:*?"<>|]/g, '_').replace(/\.mp4$/i, '').trim() + '.mp4';
@@ -890,7 +929,7 @@ function start(opts) {
     const rOut = path.join(project, 'output', name);
     Object.assign(exportJob, { rOut, where: WHERE });
     if (exportJob.state === 'cancelling') { exportJob.state = 'cancelled'; log('書き出し: 止めた'); return; }
-    exportJob.state = 'rendering';
+    beginRendering(rOut);
     const onLine = ln => {
       const m = /^PROGRESS (\d+) (\d+) (\d+)/.exec(ln);
       let ph;
@@ -903,8 +942,7 @@ function start(opts) {
       else if (/^(mix|wrote) /.test(ln)) log('書き出し: ' + ln.slice(0, 300));
       else if (ln.startsWith('LOUDNORM_WARN ')) { exportJob.warning = ln.slice(14); log('書き出し: 注意 ' + exportJob.warning); }
     };
-    fs.mkdirSync(path.dirname(rOut), { recursive: true });
-    const r = await runLines(local.python, ['-X', 'utf8', '-B', '-m', 'mittler', 'video', timelineFile, rOut, '--jobs', String(jobs), '--from', String(t0), '--to', String(t1), ...dargs],
+    const r = await runLines(local.python, ['-X', 'utf8', '-B', '-m', 'mittler', 'video', timelineFile, rOut, '--cancel-ready', '--jobs', String(jobs), '--from', String(t0), '--to', String(t1), ...dargs],
       { cwd: path.join(ROOT, 'pyengine'), env: Object.assign({}, process.env, { PYTHONUNBUFFERED: '1' }) }, onLine);
     exportJob.proc = null;
     if (!cancelMissed(r) && (exportJob.cancelled || r.code === 3 || exportJob.state === 'cancelling')) { exportJob.state = 'cancelled'; log('書き出し: 止めた'); return; }
@@ -920,9 +958,13 @@ function start(opts) {
         { timeout: 1800000, windowsHide: true }, (e, so) => { try { ok(JSON.parse(String(so).trim().split(/\r?\n/).pop())); } catch (err) { ok({ ok: false, error: String((e && e.message) || so).slice(-600) }); } })); });
       exportJob.proxyProc = null;
       if (exportJob.proxyStopped) { pr.ok = false; pr.error = $t('srv.proxyStopped'); }
-      if (pr.ok) exportJob.result.proxy = pr.proxy; else exportJob.proxyError = pr.error;
+      if (pr.ok) {
+        exportJob.result.proxy = pr.proxy;
+        saveProxyBase(pr.proxy, revision === mediaRevision ? proxyHash(tl) : null);
+      } else exportJob.proxyError = pr.error;
       // API（mittler_api.py の export）で始めた書き出し：プレビューに使う（preview.proxy）のもサーバーが（編集画面が見ていなくても入る。editor/ops.js の applyProxy＝窓のときと同じ）
       if (pr.ok && o.by === 'api') { await withTimeline(tl => { OPS.applyProxy(tl, pr.proxy, $t('ex.proxyNote', { name: path.basename(outFile) })); }); exportJob.proxyApplied = true; }
+      if (pr.ok && (o.by === 'api' || tl.preview?.proxy === pr.proxy)) notify('proxy');  // 同名での作り直しはタイムラインが変わらないことがある
     }
     exportJob.state = 'done'; exportJob.finished = Date.now();
     log(`書き出し: できた ${exportJob.result.path}（${(exportJob.result.bytes / 1e6).toFixed(1)}MB・${exportJob.result.dur.toFixed(2)}秒・SHA ${sha.slice(0, 12)}…）`);
@@ -965,7 +1007,7 @@ function start(opts) {
     const rOut = path.join(project, 'output', name);
     Object.assign(exportJob, { rOut, where: WHERE });
     if (exportJob.state === 'cancelling') { exportJob.state = 'cancelled'; log('マスター書き出し: 止めた'); return; }
-    exportJob.state = 'rendering';
+    beginRendering(rOut);
     const onLine = ln => {
       let m;
       if ((m = /^PHASE (\w+)(?: (\d+) (\d+))?/.exec(ln))) { exportJob.phase = m[1]; exportJob.phaseDone = +(m[2] || 0); exportJob.phaseTotal = +(m[3] || 0); }
@@ -978,8 +1020,7 @@ function start(opts) {
       else if ((m = /^render (\d+) 並列/.exec(ln))) { exportJob.jobs = +m[1]; log('マスター書き出し: ' + ln.slice(0, 300)); }  // 自動で決まった並列の数
       else if (/^(mix|wrote|cache|upscale|interp|fresh) /.test(ln)) log('マスター書き出し: ' + ln.slice(0, 300));  // upscale の行にはモデルも（「upscale モデル：…」・キャッシュの名前）
     };
-    fs.mkdirSync(path.dirname(rOut), { recursive: true });
-    const args = ['-X', 'utf8', '-B', '-m', 'mittler', 'master', timelineFile, rOut, ...(jobs ? ['--jobs', String(jobs)] : []), '--from', String(t0), '--to', String(t1),
+    const args = ['-X', 'utf8', '-B', '-m', 'mittler', 'master', timelineFile, rOut, '--cancel-ready', ...(jobs ? ['--jobs', String(jobs)] : []), '--from', String(t0), '--to', String(t1),
       '--master-scale', String(M.scale), '--master-fps', String(M.fps), '--master-out', String(M.outHeight),
       '--esrgan', String(M.esrgan), '--esrgan-model', String(M.esrganModel), '--rife', String(M.rife), '--cache-gb', String(M.cacheGb), ...(ov ? ['--upscale', ov] : []), ...(o.force ? ['--force'] : []),
       ...(o.fresh ? ['--fresh'] : [])];  // キャッシュを捨てて新規で：この作品の work/master の upscale・interp を、チェックが通ったあとに全部捨ててから作る
@@ -1366,6 +1407,8 @@ function start(opts) {
       { timeout: 1800000, windowsHide: true }, (e, so) => { try { ok(JSON.parse(String(so).trim().split(/\r?\n/).pop())); } catch (err) { ok({ ok: false, error: String((e && e.message) || so).slice(-600) }); } })); });
     if (!pr.ok) return pr;
     const r = await withTimeline(tl => { OPS.applyProxy(tl, pr.proxy, $t('ex.proxyNote', { name: path.basename(f) })); });
+    saveProxyBase(pr.proxy, proxyHash(readTimeline()));
+    notify('proxy');
     return Object.assign(r, { proxy: pr.proxy, bytes: pr.bytes, sec: pr.sec });
   }
   // 🎬 テイクの動画を真ん中のプレビューで見る（editor/plan.js の ▶。2026-11-16）：
@@ -1511,8 +1554,34 @@ function start(opts) {
   const send = (res, code, body, type = 'application/json; charset=utf-8') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
 
   // 変更通知（SSE）：タイムライン・スクリプト・素材が変わったら編集画面に知らせる
-  let debounce = null; const pending = new Set();
+  let debounce = null, mediaPaths = null; const pending = new Set();
+  function usesMedia(name) {
+    // 作品へ追加しただけの未使用素材では、再生用動画を無効にしない。
+    if (!mediaPaths) {
+      let tl;
+      try { tl = readTimeline(); } catch (e) { return true; }
+      const root = path.resolve(project, tl.root || '.');
+      mediaPaths = new Set();
+      function visit(v) {
+        if (typeof v === 'string' && v.length < 1024 && (v.includes('.') || /[\\/]/.test(v))) {
+          mediaPaths.add(path.resolve(root, v).toLowerCase());
+        } else if (v && typeof v === 'object') Object.values(v).forEach(visit);
+      }
+      visit({ ...tl, root: undefined, preview: undefined });
+    }
+    const file = path.resolve(project, name).toLowerCase();
+    if (mediaPaths.has(file)) return true;
+    for (let dir = path.dirname(file); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+      if (mediaPaths.has(dir)) return true;
+    }
+    return false;
+  }
   function notify(kind) {
+    if (kind === 'timeline') mediaPaths = null;
+    if (kind === 'effect' || kind === 'proxy-dirty') {
+      mediaRevision++;
+      if (proxyBase && proxyBase.hash) saveProxyBase(proxyBase.proxy, null);
+    }
     if (['timeline', 'effect', 'media', 'asset'].includes(kind)) bakeStop(kind);  // 裏で描いているものは古い絵になるので止める（編集画面がまた頼む）
     pending.add(kind); clearTimeout(debounce);
     debounce = setTimeout(() => { const kinds = [...pending]; pending.clear(); for (const c of clients) c.write(`event: change\ndata: ${JSON.stringify({ kinds })}\n\n`); }, 120);
@@ -1541,11 +1610,12 @@ function start(opts) {
       // 素材の根 base/（偽マリアMV の書き出しの入力。マスクなど2万近いファイル）の変化では知らせない（前からの動き）
       if (n.split('/')[0] === 'base') return;
       if (!contentChanged(path.join(project, name))) return;  // 読んだだけ（最後に開いた時刻）・フォルダの変化
-      const kind =path.resolve(project, name) === timelineFile ? 'timeline' : /^effects\/[^/]+\.py$/.test(n) ? 'effect'
+      const kind = path.resolve(project, name) === timelineFile ? 'timeline' : /^effects\/.+\.py$/i.test(n) ? 'effect'
         : n === 'characters.json' ? 'characters' : /\.cut\.json$/.test(n) ? null : 'asset';
       if (kind) notify(kind);
       // 絵・動画のファイル（同じ名前で上書きされたときも）：編集画面がサムネ・テイクの絵・プレビューを描き直す（描画サーバーは自分で更新時刻を見る）
       if (kind === 'asset' && MEDIA_EXT.test(n)) notify('media');
+      if (kind === 'asset' && (MEDIA_EXT.test(n) || /\.(wav|mp3|m4a|ogg|flac|aac)$/i.test(n)) && usesMedia(n)) notify('proxy-dirty');
     });
   } catch (e) { console.error('[mittler] watch failed', e.message); }
 
@@ -1562,14 +1632,40 @@ function start(opts) {
       if (!write && TOKEN_GET.has(p) && sent !== token && url.searchParams.get('token') !== token) return send(res, 403, { error: 'bad token' });
 
       if (p === '/' ) { res.writeHead(302, { Location: `/editor/?token=${token}` }); return res.end(); }
-      if (p === '/api/timeline' && req.method === 'GET') return send(res, 200, { file: path.basename(timelineFile), timeline: readTimeline() });
+      if (p === '/api/preferences' || p === '/api/connectors') {
+        if (sent !== token) return send(res, 403, { error: 'bad token' });
+        try {
+          const q = req.method === 'POST' ? JSON.parse((await readBody(req, 1 << 17)).toString('utf8')) : {};
+          if (p === '/api/preferences') {
+            if (req.method === 'POST') {
+              if (!opts.preferences || !preferences.validate(opts, q.changes)) throw KE('prefs.invalid');
+              if (!await opts.preferences.save(q.changes)) throw KE('prefs.cancelled');
+            }
+            return send(res, 200, { ok: true, fields: preferences.list(opts), writable: !!opts.preferences, engines: ENGINES });
+          }
+          let result;
+          if (req.method === 'GET') result = { items: connectors.custom().map(({ name, destination, type, enabled, status }) => ({ name, destination, type, enabled, status })) };
+          else if (q.action === 'status') result = await connectors.status(q.probe);
+          else if (q.action === 'prepare') result = receivers.prepare(connectors.lookup(q.name), q);
+          else if (q.action === 'receive') result = await receivers.receive(q);
+          else if (q.action === 'save' || q.action === 'delete') {
+            result = connectors.save(q);
+            notify('connectors');
+          } else throw KE('prefs.invalid');
+          return send(res, 200, { ok: true, ...result });
+        } catch (e) { return send(res, 200, { ok: false, error: e.key ? E(e) : $t('prefs.storageError') }); }
+      }
+      if (p === '/api/timeline' && req.method === 'GET') {
+        const timeline = readTimeline();
+        return send(res, 200, { file: path.basename(timelineFile), timeline, proxyStale: proxyStale(timeline) });
+      }
       if (p === '/api/timeline' && req.method === 'PUT') {
         const v = JSON.parse((await readBody(req)).toString('utf8'));
         // 取り込み器と同じ字下げ（git の差分を小さく）。置きかえは、描画サーバー（Python。コマごとにタイムラインを読む）が開いている瞬間に当たると
         // Windows では失敗する（EPERM）ので、短く待ってやり直す（server/atomic.js）
         const tmp = timelineFile + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(v, null, 1) + '\n', 'utf8'); ATOMIC.replace(tmp, timelineFile);
         lastPut = Date.now();  // API の書きかえ（withTimeline）は、編集画面の保存の直後は少し待つ
-        return send(res, 200, { ok: true });  // 編集画面はこのあと描き直す（描画サーバーは中身が変わったタイムラインを読み直す）
+        return send(res, 200, { ok: true, proxyStale: proxyStale(v) });
       }
       // 画面の言葉：GET は人が決めた言葉（決めていなければ今の言葉）と、人が決めたものか。POST {lang, save}：切り替えた（save が false でなければ、VS Code の中では拡張がユーザー設定 mittler.language に書く）。
       // save: false（URL の &lang= などで開いた画面が「今はこの言葉」と伝える）は、サーバーが返す文の言葉だけを変える（人が決めた言葉は変えない＝ほかの画面は決めた言葉で開く）
@@ -1660,6 +1756,10 @@ function start(opts) {
       if (p === '/api/fcache' && req.method === 'POST') {
         try {
           const clear = !!JSON.parse((await readBody(req, 1 << 12)).toString('utf8') || '{}').clear;
+          if (clear) {
+            bakeStop('cache-clear');
+            await renderer.flush();
+          }
           const dir = path.join(cacheRoot(), 'cache', 'frames');
           let n = 0, bytes = 0;
           const keys = new Set();
@@ -1681,7 +1781,10 @@ function start(opts) {
             }
           }
           n = keys.size;
-          if (clear) { await renderer.flush(); log(`ためたコマの絵を消した（${n} 枚）`); }
+          if (clear) {
+            frameEpoch++; lastFrame = null; notify('cache-clear');
+            log(`ためたコマの絵を消した（${n} 枚）`);
+          }
           return send(res, 200, { ok: true, frames: n, bytes, cleared: clear });
         } catch (e) { return send(res, 200, { ok: false, error: E(e) }); }
       }
@@ -1699,6 +1802,7 @@ function start(opts) {
             fs.rmSync(dir, { recursive: true, force: true });
           }
           await renderer.flush();  // 描画サーバーが覚えている JPEG も捨てる（同じ時刻を頼むと描き直す）
+          frameEpoch++; notify('cache-clear');
           log(`Blender の 3D：${safe} のためた絵を消した（${n} ファイル）`);
           return send(res, 200, { ok: true, files: n });
         } catch (e) { return send(res, 200, { ok: false, error: E(e) }); }
@@ -1827,13 +1931,13 @@ function start(opts) {
       if (p === '/api/cachemap') {
         try {
           const r = await renderer.cachemap(+url.searchParams.get('from') || 0, url.searchParams.get('to'));
-          return send(res, 200, Object.assign(r, { bake: bakeState() }));
+          return send(res, 200, Object.assign(r, { bake: bakeState(), epoch: frameEpoch }));
         } catch (e) { return send(res, 200, { ok: false, error: E(e) }); }
       }
       if (p === '/api/cframe') {  // 鍵（16 進 40 字）の絵だけ。中身は鍵で決まるので、ブラウザに覚えておいてもらう
         const k = String(url.searchParams.get('k') || '');
         if (!/^[0-9a-f]{40}$/.test(k)) return send(res, 400, { error: 'bad key' });
-        return sendFile(req, res, path.join(cacheRoot(), 'cache', 'frames', k.slice(0, 2), k + '.p.jpg'), 'private, max-age=604800, immutable');
+        return sendFile(req, res, previewFile(k), 'private, max-age=604800, immutable');
       }
       // 🎬 テイクの動画を見る：再生用の MP4（作るだけ。preview.proxy は変えない）・サムネ
       if (p === '/api/takeproxy' && req.method === 'POST') {

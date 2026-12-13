@@ -26,9 +26,8 @@ import threading
 import time
 import urllib.request
 import wave
+from contextlib import contextmanager
 from pathlib import Path
-
-from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 fails = []
@@ -39,7 +38,7 @@ def opt(name, default=None):
 
 
 RPY = opt('--render-python')
-if not RPY:
+if __name__ == '__main__' and not RPY:
     sys.exit('使い方: smoke_api.py --render-python <描画の python> [--work <フォルダ>]')
 ONLY = set(filter(None, (opt('--only', '') or '').split(',')))
 
@@ -85,6 +84,18 @@ class FakeVV(http.server.BaseHTTPRequestHandler):
         with wave.open(buf, 'wb') as w:
             w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000); w.writeframes(b'\0\0' * int(24000 * sec))
         self._send(buf.getvalue(), 'audio/wav')
+
+
+@contextmanager
+def fake_voicevox():
+    with http.server.ThreadingHTTPServer(('127.0.0.1', 0), FakeVV) as vv:
+        thread = threading.Thread(target=vv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f'http://127.0.0.1:{vv.server_port}'
+        finally:
+            vv.shutdown()
+            thread.join()
 
 
 def make_project(d):
@@ -134,10 +145,13 @@ def make_project(d):
 
 
 class Server:
-    def __init__(self, tlf, logf, vv):
+    def __init__(self, tlf, logf, vv, *, render_python=RPY, env_overrides=None):
+        if not render_python:
+            sys.exit('--render-python <描画の python> を指定してください')
         env = dict(os.environ); env['MITTLER_NO_REVEAL'] = '1'
+        env.update(env_overrides or {})
         self.log = open(logf, 'w', encoding='utf-8', errors='replace')
-        self.p = subprocess.Popen(['cmd', '/c', str(ROOT / 'tools' / 'mittler.cmd'), 'serve', str(tlf), '--port', str(free_port()), '--render-python', RPY, '--lang', 'ja',
+        self.p = subprocess.Popen(['cmd', '/c', str(ROOT / 'tools' / 'mittler.cmd'), 'serve', str(tlf), '--port', str(free_port()), '--render-python', render_python, '--lang', 'ja',
                                    '--voicevox-url', vv, '--tools-python', sys.executable],
                                   stdout=subprocess.PIPE, stderr=self.log, env=env, text=True, encoding='utf-8', errors='replace')
         self.url = self.p.stdout.readline().strip()
@@ -207,6 +221,12 @@ SAVED = '() => { const S = MITTLER_EDITOR; return !S.saveTimer && !S.saving && S
 
 
 def main(work):
+    with fake_voicevox() as url:
+        return run_checks(work, url)
+
+
+def run_checks(work, voicevox_url):
+    from playwright.sync_api import sync_playwright
     work.mkdir(parents=True, exist_ok=True)
     proj = work / 'p_api'
     if proj.exists():
@@ -214,10 +234,7 @@ def main(work):
     tlf = make_project(proj)
     T0 = tlf.read_text(encoding='utf-8')
     base_ids = all_strings(json.loads(T0), set())
-    vvport = free_port()
-    vv = http.server.ThreadingHTTPServer(('127.0.0.1', vvport), FakeVV)
-    threading.Thread(target=vv.serve_forever, daemon=True).start()
-    srv = Server(tlf, work / 'server.log', f'http://127.0.0.1:{vvport}')
+    srv = Server(tlf, work / 'server.log', voicevox_url)
     try:
         # (c) 開いていない：理由を返して止まる
         r = api(proj, 'ui', 'play')
@@ -242,7 +259,10 @@ def main(work):
                 pg.wait_for_function(f'() => MITTLER_EDITOR.edits > {e0}', timeout=timeout * 1000)
                 pg.wait_for_function(SAVED, timeout=60000); time.sleep(0.5)
 
+            available = set('bcdef')
+
             def same(name, button, api_args, timeout=120, fix=None):
+                available.add(name)
                 if ONLY and name not in ONLY:
                     return
                 try:
@@ -303,6 +323,9 @@ def main(work):
                  ['stretch', 'v_3', '--len', '3', '--how', 'hold'])
             same('onbeat', lambda:(sel('v_1'), pg.click('#sel [data-act=auto]')), ['onbeat', 'v_1'], timeout=600)
 
+            if ONLY - available:
+                sys.exit('--only の対象が不明: ' + ', '.join(sorted(ONLY - available)))
+
             # ---- (b) API だけ ----
             reset()
             if not ONLY or 'b' in ONLY:
@@ -322,7 +345,7 @@ def main(work):
                 if outp:
                     r = api(proj, 'proxy', outp, timeout=900)
                     tl = file_tl()
-                    check(r.get('ok') and (tl.get('preview') or {}).get('proxy') == r.get('proxy'), f"(b) proxy：WebM を作って preview.proxy に（{r.get('proxy')}）")
+                    check(r.get('ok') and (tl.get('preview') or {}).get('proxy') == r.get('proxy'), f"(b) proxy：再生用の動画を作って preview.proxy に（{r.get('proxy')}）")
                     try:
                         pg.wait_for_function(f"() => (document.getElementById('proxy').getAttribute('src') || '').includes({json.dumps(Path(r.get('proxy') or 'x').name)})", timeout=15000)
                         check(True, '(b) proxy：開いている画面の再生用の動画も読み直した')
@@ -572,7 +595,6 @@ def main(work):
             br.close()
     finally:
         srv.quit()
-        vv.shutdown()
     print('---')
     print('FAIL の数', len(fails))
     return 1 if fails else 0

@@ -201,15 +201,19 @@
     if (hL) hL.style.left = fi + 'px';
     if (hR) hR.style.right = fo + 'px';
   }
-  const WAVE_CONC = 2, waveQ = []; let waveRunning = 0;
+  const WAVE_CONC = 2, waveQ = []; let waveRunning = 0, waveVersion = 0;
+  function invalidateWaves() {
+    waveVersion++; WAVE.clear(); waveQ.length = 0; waveDirty.clear(); clearTimeout(waveTimer);
+  }
   function pumpWaves() {
     while (waveRunning < WAVE_CONC && waveQ.length) {
-      const s = waveQ.shift();
+      const s = waveQ.shift(), version = waveVersion;
       waveRunning++;
       api('/api/wave?src=' + encodeURIComponent(s), { cache: 'no-store' }).then(r => r.json()).then(j => {
+        if (version !== waveVersion) return;
         WAVE.set(s, j && j.ok ? j : { none: true });
         if (j && j.ok) { waveDirty.add(s); clearTimeout(waveTimer); waveTimer = setTimeout(paintWaves, 80); }
-      }).catch(() => WAVE.set(s, { none: true })).finally(() => { waveRunning--; pumpWaves(); });
+      }).catch(() => { if (version === waveVersion) WAVE.set(s, { none: true }); }).finally(() => { waveRunning--; pumpWaves(); });
     }
   }
   function wantWave(s) {
@@ -305,5 +309,5 @@
   }
 
   window.MITTLER_CUT = { splitAt, splitAtPlayhead, razorClick, razorHover, deleteSel, rippleDelete, closeGaps, copy, paste, duplicate, selectAll, nudge, jumpEdit,
-    link, unlink, setLinkOn, placeVideo, videoAudioSel, audioLane, relayoutAudio, slipIn, srcDur, setTool, refresh, waves: WAVE, init: build };
+    link, unlink, setLinkOn, placeVideo, videoAudioSel, audioLane, relayoutAudio, slipIn, srcDur, setTool, refresh, waves: WAVE, invalidateWaves, init: build };
 })();

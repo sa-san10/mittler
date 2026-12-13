@@ -8,6 +8,7 @@
   クリップを直すと、その区間だけ描き直す
 """
 import argparse
+import copy
 import json
 import re
 import shutil
@@ -18,6 +19,7 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -94,6 +96,48 @@ def keys(f, ts=(1.5, 4.0, 6.0, 7.5)):
         eng.close()
 
 
+def check_dependencies(f, tl):
+    from mittler import master, mix
+
+    def key(t=1.5):
+        write(f, sample)
+        return keys(f, (t,))[t]
+
+    sample = copy.deepcopy(tl)
+    video = sample['tracks'][1]['clips']
+    video[1]['start'] = 0
+    before = key()
+    video.reverse()
+    check(key() != before, '鍵：同じトラックで重なる映像の合成順を区別する')
+
+    sample = copy.deepcopy(tl)
+    fx = sample['tracks'][0]['clips']
+    fx.append(dict(fx[1], id='near', start=1))
+    before = key()
+    fx.append(dict(fx[1], id='far', start=8))
+    check(key() != before, '鍵：近くに同名のクリップがあっても clips_of の遠い依存先を含める')
+
+    (f.parent / 'effects' / 'held.py').write_text("STAGE = 'scene'\ndef apply(ctx, f, clip): return f + clip['params']['val']\n", encoding='utf-8')
+    sample['meta'] = [dict(id='m', kind='cuts', items=[dict(label='1', start=0, end=10)])]
+    sample['tracks'][1]['clips'] = [dict(video[0], cut='1', dur=2)]
+    fx[:] = [dict(id='e', type='effect', effect='held', start=0, dur=2, params={'val': 5})]
+    before = key(8)
+    fx[0]['params']['val'] = 10
+    check(key(8) != before, '鍵：カットの端で延長された scene の変更を含める')
+    write(f, tl)
+
+    other = f.parent / 'other'
+    (other / 'assets').mkdir(parents=True)
+    shutil.copy2(f.parent / 'assets/tone.wav', other / 'assets/tone.wav')
+    check(mix._audio_cache_key(tl, f.parent, 0, 10, 'ffmpeg', None) != mix._audio_cache_key(tl, other, 0, 10, 'ffmpeg', None),
+          '音：同名・同サイズ・同更新時刻でも別の素材フォルダを区別する')
+    args = SimpleNamespace(master_fps=60, rife_model='rife-v4.6', cache_fmt='ffv1')
+    path = master.interp_path(f.parent, 'hash', 'anime', 1280, args)
+    check(path != master.interp_path(f.parent, 'hash', 'anime', 1920, args), '補間：アプスケ後の長辺を区別する')
+    args.rife_model = 'rife-v4'
+    check(path != master.interp_path(f.parent, 'hash', 'anime', 1280, args), '補間：RIFE のモデルを区別する')
+
+
 def free_port():
     s = socket.socket()
     s.bind(('127.0.0.1', 0))
@@ -120,6 +164,7 @@ def main():
     from mittler.engine import Engine
 
     # ---- 鍵
+    check_dependencies(f, tl)
     k0 = keys(f)
     check(all(k0.values()) and len(set(k0.values())) == 4, '鍵：コマごとに作れて、時刻で違う')
     check(keys(f) == k0, '鍵：読み直しても同じ')
@@ -264,6 +309,11 @@ def main():
               f"bake：残りの 67 コマを描いてためた（地図の空き {cm['keys'].count('')}・{r.stdout.strip().splitlines()[-2:]}）" + ('' if r.returncode == 0 else r.stderr[-300:]))
         h5, _ = get(port, 8.0)
         check(h5 == 'disk', f'bake でためたコマを描画サーバーが出す（{h5}）')
+        tl['fps'] = 12
+        write(f, tl)
+        cm = json.loads(urllib.request.urlopen(f'http://127.0.0.1:{port}/cachemap', timeout=60).read())
+        check(cm['fps'] == 12 and len(cm['keys']) == 120, '編集直後の最初の地図から新しい fps を使う')
+        tl['fps'] = 10
     finally:
         try:
             urllib.request.urlopen(f'http://127.0.0.1:{port}/quit', timeout=5).read()

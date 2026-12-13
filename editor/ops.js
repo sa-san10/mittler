@@ -166,6 +166,17 @@
 
   // ---------- 動画化予定（🎬 のテイクを選ぶ・採用） ----------
   const blankFrame = () => ({ src: null, prompt: '', takes: [], activeTake: null });
+  // 組み込みジョブと外部コネクタで同じテイク追加・選択を使う。生成先への接続情報は渡さない。
+  function planAddTake(c, which, take, videoEngine) {
+    const field = c[which] ||= which === 'video' ? { prompt: '', engine: videoEngine, takes: [] } : blankFrame();
+    const takes = field.takes ||= [];
+    if (takes.some(k => k.src === take.src)) return null;
+    let n = takes.length + 1;
+    while (takes.some(k => k.id === 't' + n)) n++;
+    const k = { ...take, id: 't' + n };
+    takes.push(k);
+    return which === 'video' ? planVideoTake(c, k.id) : planFrameTake(c, which, k.id);
+  }
   // 開始・終了の絵のテイクを選ぶ（その絵を使う）。無ければ null
   function planFrameTake(c, which, id) {
     const k = ((c[which] || {}).takes || []).find(x => x.id === id); if (!k) return null;
@@ -688,7 +699,7 @@
 
   const api = { fmt, r6, isPts, findClip, allClips, onFrame, snapT, rT, durTo, normalizeTimes, contentEnd, finish,
     GEMINI_MODELS, ttsEffective, ttsEngine, ttsRequest, ttsTempo, ttsAddTake, ttsApplyTempo, ttsSelectTake, ttsOverlaps, ttsLines, cleanLine, silentOnly, subLines, subsFromLines,
-    blankFrame, planFrameTake, planVideoTake, adoptDur, latestTake, pendingAdopt, adopt,
+    blankFrame, planAddTake, planFrameTake, planVideoTake, adoptDur, latestTake, pendingAdopt, adopt,
     audioTrackFor, audioClipFor, vaSrc, vaWhy, vaPlace, placeVideo,
     songBeats, clipBeats, AUTO_DEF, AUTO_FIELDS, ADV_KEYS, advOf, warpAutoOpts, warpAutoQuery, warpAutoApply,
     exportName, masterUpscale, applyProxy, placeStems, cuts, clipWin, clipEdit, changedClips };

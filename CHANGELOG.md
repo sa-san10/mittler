@@ -3,6 +3,52 @@
 Notable changes to Mittler. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions before 0.9.0 were development builds used by the author and were not published; they are summarized here so the history of each feature is visible.
 
+## [0.11.1] (alpha) - 2026-12-12
+
+### Fixed
+- Settings now keeps available sections usable when a request fails. If the local server disconnects, the dialog offers a retry and shows how to copy any unsaved timeline before reopening the project.
+
+## [0.11.0] (alpha) - 2026-12-12
+
+### Added
+- Create a project directly in an empty VS Code folder from the status bar or the Explorer toolbar. The timeline opens in the same window.
+
+## [0.10.2] (alpha) - 2026-12-12
+
+### Changed
+- Split the development rules and test instructions. The editor smoke suite now creates disposable projects and media for nine browser checks, including a simulated H3 queue.
+
+### Fixed
+- Cancelling an export during renderer startup now preserves the stop request. Master exports also keep it when switching to rendering.
+- Repeated GPU renders could differ by a few pixels where reflections meet the floor. Rendering now synchronizes these passes.
+- Smoke checks now handle both supported ffmpeg filter syntaxes, project frame rates and small character preset libraries.
+
+## [0.10.1] (alpha) - 2026-12-12
+
+### Changed
+- The AI starter guide now opens with shared project rules and a task index. Agents can read detailed instructions as needed. Existing section numbers still work.
+- New projects include a shorter `AGENTS.md`. Existing projects keep their own instructions.
+
+## [0.10.0] (alpha) - 2026-12-12
+
+### Added
+- Open Settings from the editor toolbar to manage editor preferences, project defaults and Mittler user settings.
+- Check local generation tools, credential availability and the VOICEVOX connection. Register custom connectors by name with instructions for an agent.
+- Agents can request a connector, retrieve a file and deliver it as music, sound effects, an image or video asset, a dialogue take or a plan take. Each delivery has its own inbox and can be retried without duplicating clips.
+
+## [0.9.11] (alpha) - 2026-12-12
+
+### Fixed
+- Preview and export now account for clip order, distant effect dependencies and scene effects held through the end of a cut. Older frame caches rebuild on demand.
+- Seeking during preloading and clearing the cache during playback no longer leave the preview stuck. The AI receives the same cached frame shown when playback stops.
+- Adding an unused image keeps the playback video available. Changing the media root refreshes audio and waveforms.
+- Master and enhancement caches distinguish upscale sizes and interpolation models.
+
+## [0.9.10] (alpha) - 2026-12-12
+
+### Fixed
+- Preview playback picks up external edits at the current playhead position. It discards outdated preloaded frames and skips the previous export until the playback video is up to date.
+
 ## [0.9.9] (alpha) - 2026-12-02
 
 ### Changed

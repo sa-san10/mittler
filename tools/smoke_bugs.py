@@ -20,7 +20,7 @@
   SPRITE 重ね絵が float の絵を受けても落ちない（uint8 の絵の結果は変わらない）
   SEEK   映像クリップへ直に飛んで読んだ絵＝頭から順に読んだ絵（素材 30・24fps × 作品 30・60fps、速さ 1・1.5・0.8）。書き出しの絵が並列 1・2・5・7・16 と --from で同じ
   MAYBE  「かもしれない」のうち直したもの（読めないファイルで落ちない・描画サーバーの返事が切れても待ち続けない・TTS の名前・ffprobe の数）
-描画の python のほかに要るもの：ffmpeg・ffprobe（PATH）、Node（PATH の node か、Windows は tools\\mittler.cmd＝VS Code の Node）。TTS の項目は VOICEVOX が動いているときだけ。
+描画の python のほかに要るもの：ffmpeg・ffprobe（PATH）、Node（PATH の node か、Windows は tools\\mittler.cmd＝VS Code の Node）。TTS はローカルの模擬 VOICEVOX を使う。
 """
 import hashlib
 import json
@@ -161,7 +161,9 @@ from mittler import mix
 tl, outdir = sys.argv[1], sys.argv[2]
 res = {}
 orig = mix._run
-for name, maxcmd, opts in (('args', 10 ** 9, None), ('file', None, None), ('file_rev', None, list(reversed(mix.SCRIPT_OPTS))), ('parts', None, None)):
+options = list(mix.SCRIPT_OPTS)
+for name, maxcmd, opts in (('args', 10 ** 9, options), ('file', None, options), ('file_rev', None, options[::-1]),
+                          ('fallback', None, ['-mittler_invalid_filter_option', *options]), ('parts', None, options)):
     calls = []
     def run(cmd, calls=calls):
         r = orig(cmd); calls.append(('file' if any(o in cmd for o in mix.SCRIPT_OPTS) else 'args') + ('' if not r.returncode else '!')); return r
@@ -169,7 +171,7 @@ for name, maxcmd, opts in (('args', 10 ** 9, None), ('file', None, None), ('file
     items = mix.clip_inputs(json.load(open(tl, encoding='utf-8')), __import__('pathlib').Path(tl).parent)
     inputs = mix._cmdlen([x for it in items for x in ('-i', it['file'])])
     mix.MAXCMD = maxcmd or (inputs + 2000 if name != 'parts' else inputs // 3)
-    mix.SCRIPT_OPTS = opts or ['-/filter_complex', '-filter_complex_script']
+    mix.SCRIPT_OPTS = opts
     o = outdir + '/b1_60_' + name + '.wav'
     mix.mix(tl, o)
     res[name] = [hashlib.sha256(open(o, 'rb').read()).hexdigest(), calls]
@@ -182,7 +184,9 @@ print(json.dumps(res))
     res = json.loads(r.stdout.strip().splitlines()[-1])
     check(res['args'][1] == ['args'] and res['file'][1][-1] == 'file' and len(res['parts'][1]) >= 4, f"B1 3 通りの渡し方を通った（{ {k: v[1] for k, v in res.items()} }）")
     check(len({v[0] for v in res.values()}) == 1, f"B1 60 個の WAV が、引数・ファイル・組に分けて下混ぜ のどれでも同じ（{ {k: v[0][:12] for k, v in res.items()} }）")
-    check(sum(c.endswith('!') for c in res['file'][1] + res['file_rev'][1]) == 1, 'B1 フィルタをファイルで渡す書き方：使えないほうは失敗して、もう片方で通る（-/filter_complex と -filter_complex_script）')
+    # 両方の書式を受け付ける ffmpeg でも、未知のオプションからの再試行を必ず通す。
+    check(res['file_rev'][1][-1] == 'file' and res['fallback'][1] == ['file!', *res['file'][1]],
+          'B1 逆順でも成功し、未知のオプションの後は通常の順で再試行する')
 
 
 # ---------------------------------------------------------------- B4（サーバーの側：置きかえのやり直し）
@@ -626,12 +630,18 @@ def sprite_float(P, out):
 
 # ---------------------------------------------------------------- バグ探しの「かもしれない」のうち、動かして確かめて直したもの
 def maybe(P, out):
+    from smoke_api import fake_voicevox
+    with fake_voicevox() as url:
+        check_server_regressions(P, out, url)
+
+
+def check_server_regressions(P, out, voicevox_url):
     import concurrent.futures as cf
     d = out / 'maybe'; d.mkdir(exist_ok=True)
     for i in range(24):
         shutil.copy(P / 'assets' / 'sfx' / 'beep.wav', P / 'assets' / 'sfx' / f'many{i:02d}.wav')
     tlf = simple_tl(P, 'maybe')
-    S = Server(tlf, d / 'server.log')
+    S = Server(tlf, d / 'server.log', args=['--voicevox-url', voicevox_url])
     try:
         S.ready()
         # /api/assets：音・動画の長さを測る ffprobe（同時に 4 本まで）。全部に長さが入る
@@ -658,20 +668,14 @@ def maybe(P, out):
             except Exception as e:
                 after = type(e).__name__
             check(alive and after == 200, f'かも 読めないファイルを頼まれても、サーバーは落ちない（そのときの返事 {code}・サーバーが動いている {alive}・放したあと {after}）')
-        # /api/tts：同じクリップの頼みが同時に 2 つ来ても、別の名前のテイクになる（VOICEVOX がこの PC で動いているときだけ）
-        try:
-            urllib.request.urlopen('http://127.0.0.1:50021/version', timeout=3).read()
-            vv = True
-        except Exception:
-            vv = False
-        if vv:
-            req = {'clip': 'ttsdup', 'taken': [], 'request': {'engine': 'voicevox', 'text': 'テストです', 'voicevox': {'speaker': 3}}}
-            with cf.ThreadPoolExecutor(2) as ex:
-                rs = list(ex.map(lambda i: S.json('/api/tts', req, timeout=120), range(2)))
-            ids = [r.get('id') for r in rs]
-            check(all(r.get('ok') for r in rs) and len(set(ids)) == 2 and all((P / r['src']).is_file() for r in rs if r.get('src')), f'かも /api/tts：同時の 2 つが別の名前のテイクになる（{ids}）')
-        else:
-            print('SKIP かも /api/tts（VOICEVOX が動いていない）', flush=True)
+        # /api/tts：同じクリップの頼みが同時に 2 つ来ても、別の名前のテイクになる
+        req = {'clip': 'ttsdup', 'taken': [], 'request': {'engine': 'voicevox', 'text': 'テストです', 'voicevox': {'speaker': 1}}}
+        with cf.ThreadPoolExecutor(2) as ex:
+            rs = list(ex.map(lambda i: S.json('/api/tts', req, timeout=120), range(2)))
+        ids = [r.get('id') for r in rs]
+        paths = [r.get('src') for r in rs]
+        check(all(r.get('ok') for r in rs) and all(ids) and len(set(ids)) == 2 and len(set(paths)) == 2
+              and all(src and (P / src).is_file() for src in paths), f'同時の /api/tts が別々のテイクとファイルを作る（{ids}）')
     finally:
         S.quit()
     # 描画サーバーの返事が途中で切れたら、待ち続けずにエラーで終わる（server/pyrender.js の get）。偽の描画サーバー（頭だけ返して切る）で
@@ -922,6 +926,8 @@ TESTS = {'B1': b1, 'B2': b2, 'B4': b4, 'B6': b6, 'B7': b7, 'B8': b8, 'B9': b9, '
 def main():
     work = Path(sys.argv[sys.argv.index('--work') + 1]).resolve() if '--work' in sys.argv else None
     only = set(sys.argv[sys.argv.index('--only') + 1].upper().split(',')) if '--only' in sys.argv else None
+    if only and only.difference(TESTS):
+        sys.exit('Unknown --only: ' + ', '.join(sorted(only.difference(TESTS))))
     tmp = None
     if work is None:
         tmp = tempfile.mkdtemp(prefix='mittler_bugs_')

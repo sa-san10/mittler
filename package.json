@@ -2,7 +2,7 @@
   "name": "mittler",
   "displayName": "Mittler",
   "description": "%description%",
-  "version": "0.9.9",
+  "version": "0.11.1",
   "preview": true,
   "publisher": "sa-san10",
   "author": "sa-san10",
@@ -35,9 +35,16 @@
       { "command": "mittler.openInBrowserUrl", "title": "%command.openInBrowserUrl%" },
       { "command": "mittler.reopenAsText", "title": "%command.reopenAsText%" },
       { "command": "mittler.newProject", "title": "%command.newProject%" },
+      { "command": "mittler.initProjectHere", "title": "%command.initProjectHere%", "icon": "$(project)" },
       { "command": "mittler.setup", "title": "%command.setup%" }
     ],
     "menus": {
+      "view/title": [
+        { "command": "mittler.initProjectHere", "when": "view == workbench.explorer.fileView && mittler.canInitProjectHere", "group": "navigation@1" }
+      ],
+      "commandPalette": [
+        { "command": "mittler.initProjectHere", "when": "mittler.canInitProjectHere" }
+      ],
       "file/newFile": [
         { "command": "mittler.newProject", "group": "file" }
       ]

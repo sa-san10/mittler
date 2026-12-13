@@ -11,7 +11,7 @@
 5. フック（作品の .claude/settings.json の文字列そのもの。cmd で、CLAUDE_PROJECT_DIR あり／なしで作品の中のフォルダから）・python .mittler/api.py . status・
    python .mittler/engine.py stills（📷 と同じ PNG）・まだ開いていない作品ではフックが何も出さずに終わる
 6. 前からの作品の形（.claude-cut/・絶対パスのフック）を展開した置き場で開く：.claude-cut/ に env.json・中継を書き、.mittler/ を作らない・作品のファイルを書きかえない
-7. 拡張（extension.js）を、vscode の代わりの偽物で展開した置き場から読む：コマンド mittler.setup の登録・「Mittler: 初期設定」の確かめ（描ける python のとき／描ける python が無いとき：
+7. 拡張（extension.js）を、vscode の代わりの偽物で展開した置き場から読む：「ここに作品を作る」の表示条件・作成・二重作成の防止、コマンド mittler.setup の登録・「Mittler: 初期設定」の確かめ（描ける python のとき／描ける python が無いとき：
    「描く python を入れる…」が出る。押さない）・作品を開いて描く python が無いときの案内（日本語・英語）
 8. tools/fix_hooks.py の今の書き方が tools/new_project.js の HOOK_CMD と同じ
 サーバーのログ・作品に書かれたファイルに、リポジトリの場所が出てこない（展開した置き場だけで動いている）ことも見る。
@@ -219,10 +219,15 @@ def part_project(ext, work):
     check(not bad, f'作品の effects/*.py に拡張の置き場・リポジトリの場所が無い（{bad or "なし"}）')
     env = json.loads((d / '.mittler' / 'env.json').read_text(encoding='utf-8'))
     relays = all((d / '.mittler' / n).is_file() for n in ('guide.md', 'hook.py', 'api.py', 'engine.py'))
-    check(Path(env['mittler_dir']) == ext and env['mittler_kind'] == 'vsix' and relays and (d / '.mittler' / 'guide.md').read_text(encoding='utf-8').count('# Mittler スターターガイド（AI用') == 1,
+    guide = (d / '.mittler' / 'guide.md').read_text(encoding='utf-8') if relays else ''
+    check(Path(env['mittler_dir']) == ext and env['mittler_kind'] == 'vsix' and relays and guide.count('# Mittler スターターガイド（AI用') == 1,
           f"new_project が .mittler/ に env.json（mittler_dir＝展開した置き場・kind {env['mittler_kind']}）・guide.md・中継を書いた")
     claude = (d / 'CLAUDE.md').read_text(encoding='utf-8')
     check('@AGENTS.md' in claude and '@.mittler/guide.md' in claude, 'CLAUDE.md は @AGENTS.md と @.mittler/guide.md を読み込む')
+    docs = Path(env['docs_dir'])
+    topics = set(re.findall(r'`docs/(AI/[^`\n]+\.md)`', guide))
+    check(docs == ext / 'docs' and topics and all((docs / t).is_file() for t in topics),
+          f'作品の guide.md から docs_dir にある AI 用の手順を読める（{len(topics)} 本）')
     # まだ編集画面で開いていない（env.json に描く python が無い）：engine.py は PATH の python のうち描けるものを探す（ここでは描画の python を PATH の頭に置く）
     e = clean_env(PATH=str(Path(PY).parent) + os.pathsep + os.environ.get('PATH', ''))
     r = subprocess.run([PY, '-X', 'utf8', str(Path('.mittler') / 'engine.py'), 'stills', tl.name, '--at', '1.0', '--out', 'work/stills0'], cwd=str(d),
@@ -282,13 +287,25 @@ def part_server(ext, work, d, tl):
         bad = no_abs(project_files(d2), (str(ext), str(ROOT))) if r.get('ok') else ['作れない ' + str(r.get('error'))]
         check(r.get('ok') and not bad and (d2 / '.mittler' / 'env.json').is_file(), f'編集画面の「＋ 新規」で作った作品にも絶対パスが無い・.mittler/ がある（{bad[:3] or "なし"}）')
         pr = srv.json('/api/presets/characters')
-        check(not pr.get('characters') and pr.get('error'), f"配布版の既定では、キャラのプリセットは無い（理由：{str(pr.get('error'))[:50]}…）")
+        defaults = ext / 'server' / 'defaults.author.json'
+        dirs = json.loads(defaults.read_text(encoding='utf-8')).get('presetsDirs', []) if defaults.is_file() else []
+        preset = next((Path(p) / 'characters.json' for p in dirs if (Path(p) / 'characters.json').is_file()), None)
+        if preset:
+            expected = json.loads(preset.read_text(encoding='utf-8'))['characters']
+            check(not pr.get('error') and [c['id'] for c in pr['characters']] == [c['id'] for c in expected],
+                  '作者用の既定値があるときは指定したキャラのプリセットを読む')
+        else:
+            check(not pr.get('characters') and pr.get('error'), f"配布版の既定では、キャラのプリセットは無い（理由：{str(pr.get('error'))[:50]}…）")
         part_fx_lib(srv, ext, d, tl)
     finally:
         code = srv.quit()
     check(code == 200 and not (d / '.mittler' / 'server.json').exists(), '/api/quit で止まり、server.json を消す')
     log = (work / 'server.log').read_text(encoding='utf-8', errors='replace')
-    check(str(ROOT) not in log and str(ROOT).replace('\\', '/') not in log, 'サーバーのログにリポジトリの場所が出てこない（展開した置き場だけで動いた）')
+    # リポジトリ内の venv からも試せるよう、起動時に明示した実行ファイルの表示だけを除く。
+    log = log.replace('\\', '/').casefold()
+    python = PY.replace('\\', '/').casefold()
+    log = log.replace(f'描く python：{python}（', '描く python：（')
+    check(ROOT.as_posix().casefold() not in log, '描画用 Python の指定以外は展開した置き場だけで動いた')
     # まだ編集画面で開いていない作品（.mittler/ が無い）：フックは何も出さずに終わる
     empty = work / 'proj' / 'unopened'; empty.mkdir(parents=True)
     r = run_hook(hook, empty, empty)
@@ -371,13 +388,34 @@ def part_extension(ext, work):
     js.write_text(r'''const path = require('path'), Module = require('module');
 const EXT = process.argv[2], PY = process.argv[3], STORAGE = process.argv[4];
 const shown = [], cfg = {};
+const fs = require('fs'), dir = path.join(STORAGE, 'new_video');
+fs.mkdirSync(path.join(dir, '.vscode'), { recursive: true });
+const settings = path.join(dir, '.vscode', 'settings.json');
+fs.writeFileSync(settings, '{}');
+const folder = { uri: { scheme: 'file', fsPath: dir } };
+const bar = { show() { this.visible = true; }, hide() { this.visible = false; }, dispose() {} };
+const opened = [], noop = { dispose() {} };
+let enabled, changeFolders, onDelete;
+async function waitButton(expected) {
+  for (let i = 0; i < 100; ++i) {
+    if (enabled === expected && bar.visible === expected) return true;
+    await new Promise(r => setTimeout(r, 20));
+  }
+  return false;
+}
 let lang = 'ja';
 const fake = {
-  workspace: { isTrusted: true, getConfiguration: sec => ({
+  StatusBarAlignment: { Left: 1 }, RelativePattern: class {},
+  workspace: { isTrusted: true, workspaceFolders: [folder],
+    onDidChangeWorkspaceFolders: fn => { changeFolders = fn; return noop; },
+    onDidChangeConfiguration: () => noop,
+    createFileSystemWatcher: () => ({ onDidCreate() {}, onDidDelete(fn) { onDelete = fn; }, dispose() {} }),
+    getConfiguration: sec => ({
     get: k => (k === 'language' ? lang : undefined),
     inspect: k => ({ defaultValue: k === 'language' ? 'en' : '', globalValue: k === 'language' ? lang : (sec === 'mittler' ? cfg[k] : undefined) }),
     update: (k, v) => { cfg[k] = v; return Promise.resolve(); } }) },
   window: {
+    createStatusBarItem: () => bar,
     registerCustomEditorProvider: () => ({ dispose() { } }),
     createOutputChannel: () => ({ clear() { }, show() { }, appendLine: s => shown.push(['out', s]) }),
     withProgress: (o, f) => f(),
@@ -385,7 +423,10 @@ const fake = {
     showWarningMessage: (m, ...b) => { shown.push(['warn', m, b.filter(x => typeof x === 'string')]); return Promise.resolve(undefined); },
     showErrorMessage: (m, ...b) => { shown.push(['error', m, b]); return Promise.resolve(undefined); },
   },
-  commands: { registerCommand: (id, fn) => { cmds[id] = fn; return { dispose() { } }; }, executeCommand: () => Promise.resolve() },
+  commands: { registerCommand: (id, fn) => { cmds[id] = fn; return noop; }, executeCommand: async (id, a, b) => {
+    if (id === 'setContext' && a === 'mittler.canInitProjectHere') enabled = b;
+    if (id === 'vscode.openWith') opened.push([a.fsPath, b]);
+  } },
   env: { clipboard: { writeText: () => Promise.resolve() } },
   ProgressLocation: { Notification: 15 }, ConfigurationTarget: { Global: 1 },
   Uri: { file: f => ({ fsPath: f }) },
@@ -396,6 +437,38 @@ const ext = require(path.join(EXT, 'extension.js'));
 ext.activate({ subscriptions: [], globalStorageUri: { fsPath: STORAGE }, extension: { packageJSON: require(path.join(EXT, 'package.json')) } });
 (async () => {
   const out = { cmds: Object.keys(cmds).sort() };
+  const init = cmds['mittler.initProjectHere'], timeline = path.join(dir, 'new_video.cut.json');
+  const pkg = require(path.join(EXT, 'package.json'));
+  out.button = await waitButton(true) && bar.command === 'mittler.initProjectHere' && bar.text.includes('ここに作品を作る')
+    && pkg.contributes.menus['view/title'].some(x => x.command === bar.command && x.when.includes('mittler.canInitProjectHere'));
+  fake.workspace.workspaceFolders = [folder, folder]; changeFolders();
+  await init();
+  out.multiple = await waitButton(false) && !fs.existsSync(timeline);
+  fake.workspace.workspaceFolders = [folder]; changeFolders();
+  await waitButton(true);
+  // 表示後、クリック直前にファイルが増えた場合も作らない。
+  const existing = path.join(dir, 'keep.txt');
+  fs.writeFileSync(existing, 'keep');
+  await init();
+  out.blocked = await waitButton(false) && fs.readFileSync(existing, 'utf8') === 'keep' && !fs.existsSync(timeline);
+  fs.unlinkSync(existing); onDelete();
+  out.restored = await waitButton(true);
+  const claude = path.join(dir, '.claude', 'settings.json');
+  fs.mkdirSync(path.dirname(claude));
+  fs.writeFileSync(claude, '{');
+  await init();
+  out.invalidSettings = fs.readFileSync(claude, 'utf8') === '{' && !fs.existsSync(timeline);
+  fs.writeFileSync(claude, '{"keep":true}');
+  shown.length = 0;
+  await init();
+  const tl = JSON.parse(fs.readFileSync(timeline, 'utf8'));
+  out.created = await waitButton(false) && tl.name === 'new_video' && fs.existsSync(path.join(dir, 'effects', 'subtitle.py'))
+    && fs.readFileSync(settings, 'utf8') === '{}' && JSON.parse(fs.readFileSync(claude, 'utf8')).keep
+    && !shown.some(s => s[0] === 'info' || s[0] === 'error')
+    && opened.length === 1 && opened[0][0] === timeline && opened[0][1] === 'mittler.timeline';
+  fs.appendFileSync(timeline, '  ');
+  await init();
+  out.repeat = opened.length === 1 && fs.readFileSync(timeline, 'utf8').endsWith('  ');
   cfg['render.python'] = PY; shown.length = 0;
   await cmds['mittler.setup']();
   out.okRun = shown.filter(s => s[0] !== 'out').map(s => [s[0], s[1], s[2]]);
@@ -442,6 +515,10 @@ ext.activate({ subscriptions: [], globalStorageUri: { fsPath: STORAGE }, extensi
     if o.get('error'):
         check(False, f"拡張を偽物の vscode で読む：{o['error'][:400]}"); return
     check('mittler.setup' in o['cmds'] and 'claudeCut.setup' in o['cmds'], f"コマンド mittler.setup の登録（{len(o['cmds'])} 個）")
+    check(o['button'] and o['restored'], '空のフォルダで「ここに作品を作る」を表示し、空に戻れば再表示')
+    check(o['multiple'] and o['blocked'] and o['repeat'], '複数フォルダ・クリック直前のファイル追加・二度押しでは作品を作らない')
+    check(o['invalidSettings'], '既存の .claude/settings.json が読み取れない場合は上書きせずに止まる')
+    check(o['created'], '開いたフォルダ直下に作品を作り、既存の設定を保ち、追加の案内なしでタイムラインを開く')
     ok_msgs = o['okRun']
     check(len(ok_msgs) == 1 and ok_msgs[0][0] in ('info', 'warn') and '描く python を入れる…' not in ok_msgs[0][2] and '[OK]' in o['okOut'] and '配布版' in o['okOut'],
           f"「Mittler: 初期設定」（描ける python の設定）：確かめを出力に並べ、入れるボタンは出さない（{ok_msgs[0][1][:60] if ok_msgs else '知らせなし'}）")

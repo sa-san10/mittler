@@ -9,18 +9,18 @@
     続けて、要る道具（アプスケ・補間の exe）がこの PC に無ければ「道具が無い」と名指しで止める（描き始める前）。
   --fresh（チェックと道具の確かめが通ったあと）：この作品のキャッシュ（work/master の upscale・interp の中のファイルと hashes.json）を全部捨ててから作る。
   ① アプスケ：範囲にかかる映像クリップ（🎬 の選んだテイクも）の素材のうち、長辺がキャンバスの長辺（FHD×2 なら 3840）より小さいもの →
-     Real-ESRGAN（ncnn-vulkan、-s はモデルの出せる倍率のうち足りる最小。ESRGAN_MODELS）→ 長辺をキャンバスに lanczos で合わせて work/master/upscale/<素材ハッシュ>_<モデル>_<形>.mkv。
+     Real-ESRGAN（ncnn-vulkan、-s はモデルの出せる倍率のうち足りる最小。ESRGAN_MODELS）→ 長辺をキャンバスに lanczos で合わせて work/master/upscale/<素材ハッシュ>_<モデル>_<長辺>_<形>.mkv。
      モデル（2026-10-31。実写とアニメから選べる。upscale_plan）：クリップの upscale → 作品（--upscale → タイムラインの
      settings.master.upscale）→ --esrgan-model（PC の設定・既定 realesr-animevideov3）。anime＝realesr-animevideov3・real＝realesrgan-x4plus（UPSCALE_KINDS）。
      同じ素材を別のモデルの2つのクリップが使えば、モデルごとに別のキャッシュを作り、クリップごとに読み替える（差し替え表の '@clips'）。
      補間する素材なら、これは②に入れる中間（形は ffv1＝可逆）で、②ができたら捨てる（補間ずみのキャッシュがあれば①はしない）。
      補間しない素材（fps が出力の fps 以上）なら、これが残すキャッシュ（形は --cache-fmt）
   ② 補間：fps が出力の fps より小さい素材 → RIFE（ncnn-vulkan、-m モデル -n 目標のコマ数＝round(コマ数×60/素材の fps)）→
-     work/master/interp/<素材ハッシュ>[_<アプスケのモデル>]_60_<形>.mkv（残すキャッシュ、形は --cache-fmt。素材1本ずつなので、カットをまたぐ補間は起きない）。
+     work/master/interp/<素材ハッシュ>[_<アプスケのモデル>_<長辺>]_<fps>_<RIFEモデルのハッシュ>_<形>.mkv（残すキャッシュ、形は --cache-fmt。素材1本ずつなので、カットをまたぐ補間は起きない）。
      ①② は素材ごとに重ねる（tools_pass：素材 i の補間と素材 i+1 のアプスケが同時に動く。同じ道具は1本ずつ＝GPU には ESRGAN 1本と RIFE 1本まで）
   アップスケールなし（2026-10-31。アップスケールせず 60fps にするだけの版。作品の upscale が none：単体の --upscale none →
      タイムラインの settings.master.upscale。🏆 の窓の「なし（60fps だけ）」）：キャンバスはいつもの大きさ（scale 1。--master-scale は使わない）のまま 60fps で描き、
-     ① はしない（Real-ESRGAN は要らない）、② は素材のいつもの大きさのまま補間（キャッシュの名前は、アプスケしない素材と同じ <素材ハッシュ>_60_<形>.mkv。
+     ① はしない（Real-ESRGAN は要らない）、② は素材のいつもの大きさのまま補間（キャッシュの名前は、アプスケしない素材と同じ <素材ハッシュ>_60_<RIFEモデルのハッシュ>_<形>.mkv。
      同じ素材・同じ道具の引数なので中身も同じ。アプスケしたもの（名前にモデルが入る）とはぶつからない）、④ の縮小は無い（出力＝タイムラインの大きさ。--master-out は使わない）。
      scale 1 なので書き出し前チェックの scale_aware は見ない（止めない）。uses_fi（コマ番号で絵が変わる）の注意は 60fps なので出す。
      「なし」は作品ぜんたいの形（キャンバスが 1 倍になる）なので、クリップには書けない（クリップの upscale に none は知らない名前として止まる）。
@@ -372,6 +372,13 @@ def file_hash(path, book):
     return book[key]
 
 
+def interp_path(mdir, digest, model, target, a):
+    """補間前の大きさ・補間モデルが違うと出力も変わる。アプスケなしは素材の元の大きさ。"""
+    up = f'_{model}_{target}' if model else ''
+    rife = hashlib.sha256(a.rife_model.encode('utf-8')).hexdigest()[:12]
+    return mdir / 'interp' / f'{digest}{up}_{a.master_fps}_{rife}_{a.cache_fmt}.mkv'
+
+
 def sources(eng, t0, t1):
     """範囲 [t0, t1) にかかる映像クリップ（🎬 の選んだテイクも）の素材：{タイムラインに書いたパス: ファイル}（画像クリップは入れない）"""
     return {s: eng.root / s for _, ss in clip_sources(eng, t0, t1) for s in ss}
@@ -587,7 +594,7 @@ def tools_pass(a, srcs, infos, need_up, need_ip, ip_dst, hashes, target, mdir, t
             for idx, k in enumerate(need_up):
                 rel, model = k
                 keep = k not in ip_dst  # 補間しない素材：アプスケずみが残すキャッシュ
-                dst = mdir / 'upscale' / f'{hashes[rel]}_{model}_{fmt if keep else MID_FMT}.mkv'
+                dst = mdir / 'upscale' / f'{hashes[rel]}_{model}_{target}_{fmt if keep else MID_FMT}.mkv'
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 direct_dir = None
                 if not keep and ip_dst[k].exists():  # 補間ずみがある：アプスケは要らない（前に止めたときの中間が残っていれば捨てる）
@@ -731,7 +738,6 @@ def run(a, eng):
     out = Path(a.out).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     cancel = Path(str(out) + '.cancel')
-    cancel.unlink(missing_ok=True)  # 前に止めたときの印
     t1 = a.t1 if a.t1 is not None else eng.duration
     mdir = cache_root(eng.dir) / 'master'  # ふつうは作品の work/master（names.py の cache_root）
     target = max(eng.W, eng.H)  # キャンバスの長辺（FHD×2 なら 3840）
@@ -771,14 +777,11 @@ def run(a, eng):
     except (OSError, ValueError):
         book = {}
     files, used, report = {}, set(), {}
-    fmt = a.cache_fmt
     try:
         hashes = {rel: file_hash(srcs[rel], book) for rel in srcs if rel in up_rel or rel in ip_rel}
         book_f.write_text(json.dumps(book, indent=1), encoding='utf-8')
         # 残すキャッシュの名前（形の印つき）。補間する素材は補間ずみだけを残し（A）、補間しない素材はアプスケずみを残す。アプスケした素材はモデルの名前が入る
-        # （アップスケールなしの補間ずみは、アプスケしない素材と同じ <ハッシュ>_60_<形>.mkv：同じ素材を同じ引数で補間したものなので、4K のマスターと使い回せる）
-        ip_dst = {(rel, m): mdir / 'interp' / (f'{hashes[rel]}_{m}_{fps}_{fmt}.mkv' if m else f'{hashes[rel]}_{fps}_{fmt}.mkv')
-                  for rel, m in need_ip}
+        ip_dst = {(rel, m): interp_path(mdir, hashes[rel], m, target, a) for rel, m in need_ip}
         if need_up:
             other = sorted({k[1] for k in need_up} - {wmodel})
             say(f'upscale モデル：作品 {wmodel}' + (f'・クリップで変えたもの {"・".join(other)}' if other else '') +

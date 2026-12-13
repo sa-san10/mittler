@@ -163,13 +163,12 @@ def main_enhance(argv):
         except (OSError, ValueError):
             book = {}
     files, used, report = {}, set(), {}
-    fmt = a.cache_fmt
     try:
         hashes = {rel: M.file_hash(src, book)} if (up or ip) else {}
         if keep:
             book_f.write_text(json.dumps(book, indent=1), encoding='utf-8')
         # キャッシュの名前はマスターと同じ形（master.run の ip_dst・tools_pass の upscale）
-        ip_dst = {(r, m): mdir / 'interp' / (f'{hashes[r]}_{m}_{fps}_{fmt}.mkv' if m else f'{hashes[r]}_{fps}_{fmt}.mkv') for r, m in need_ip}
+        ip_dst = {(r, m): M.interp_path(mdir, hashes[r], m, target, a) for r, m in need_ip}
         # ①② アプスケと補間（マスターと同じ master.tools_pass。素材は1本）
         M.tools_pass(a, {rel: src}, {rel: info}, need_up, need_ip, ip_dst, hashes, target, mdir, tmp, cancel, files, used, report, lambda kk: kk[0])
         vsrc = Path(files.get(k, src))

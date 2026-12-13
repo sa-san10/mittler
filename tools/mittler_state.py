@@ -105,6 +105,9 @@ def summary(f, st, short=False):
     out = [head + '】', f"作品：{st.get('name', '')}（{Path(st.get('timeline_file', '')).name}・描くのは {st.get('render_on', '?')}）"]
     if short:  # 別の作品が手前のとき、この会話の作品のほうは 2 行だけ（まだ渡していない書き込みはそえる）
         return annotations(proj) + out
+    if st.get('connectors'):
+        out.append('カスタム生成の登録名 ' + json.dumps(st['connectors'], ensure_ascii=False) +
+                   '。指定されたら python .mittler/api.py . connectors で確認し、connector <名前> で手順を取得。外部送信・使用量の許可を守り、結果を connector-receive で渡す。')
     tm = st.get('time') or {}
     out.append(f"時刻：{fmt(tm.get('t', 0))}（{tm.get('frame', 0)} コマ目）" + (f"・カット {tm['cut']}" if tm.get('cut') else '') + ('・再生中' if tm.get('playing') else ''))
     sel = st.get('selection')

@@ -73,6 +73,7 @@
   const PANES = { clip: 'sel', sel: 'sel', color: 'grade', grade: 'grade', meta: 'meta', metadata: 'meta' };
   const num = v => { const x = +v; if (!isFinite(x)) throw new Error('bad number: ' + v); return x; };
   const CMDS = {
+    'open-settings': () => window.MITTLER_PREFERENCES.open(),
     play: () => { if (!S.playing) S.setPlaying(true); },
     pause: () => { if (S.playing) S.setPlaying(false); },
     stop: () => { if (S.playing) S.setPlaying(false); },
