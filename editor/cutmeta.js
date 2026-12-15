@@ -30,6 +30,7 @@
   const nextLabel = (m, it) => K().nextLabel(m, it);
   const syncPerCut = (m, labels) => K().syncPerCut(m, labels);
   const mismatch = it => K().mismatch(it);
+  const mismatches = items => K().mismatches(items);
   const warnText = (it, w) => $t('cm.warn', { label: lab(it), a: fmt(w.lo), b: fmt(w.hi), c: fmt(it.start), d: fmt(it.end) });
 
   // ---------- 🎞️ 映像をカットに合わせる（ロール編集） ----------
@@ -42,12 +43,13 @@
     const todo = pa.todo;
     if (!todo.length) { setStatus($L('cm.alignNone')); return false; }
     change(() => { K().applyAlign(todo); }, { keepForm: true });
-    const left = todo.filter(([it]) => mismatch(it));
+    const remaining = mismatches(todo.map(([it]) => it));
+    const left = todo.filter(([it]) => remaining.has(it));
     const list = { toString: () => todo.map(([it, p]) => $t('cm.alignItem', { label: lab(it), what: p.what })).join($t('cm.sepSlash')) };
     after($LJ($L('cm.aligned', { list }), left.length ? $L('cm.stillOff', { list: left.map(([it]) => lab(it)).join($t('sep.list')) }) : '', $L('cm.undoTail')));
     return true;
   }
-  const alignAll = () => { const m = cutsMeta(); return alignVideo(m ? m.items.filter(x => mismatch(x)) : []); };
+  const alignAll = () => { const m = cutsMeta(); return alignVideo(m ? m.items : []); };
   // 境目をドラッグしたあとの知らせを押すと、そのカットを合わせる
   let pendingAlign = null;
   $('status').addEventListener('click', () => { if (pendingAlign && S.status.level === 'act' && statusIs('cm.edgeMoved')) { const it = pendingAlign; pendingAlign = null; alignVideo(it); } });
@@ -254,6 +256,6 @@
     const k = el.querySelector('[data-cutadopt]'); if (k) k.onchange = () => setOnAdopt(k.checked);
   }
 
-  window.MITTLER_CUTMETA = { nextLabel, edgeRange, moveEdge, setTimes, split, splitAtPlayhead, join, remove, rename, firstCut, ensureCuts, ensureNotes, addLane, addAt, mismatch, warnText, syncPerCut,
+  window.MITTLER_CUTMETA = { nextLabel, edgeRange, moveEdge, setTimes, split, splitAtPlayhead, join, remove, rename, firstCut, ensureCuts, ensureNotes, addLane, addAt, mismatch, mismatches, warnText, syncPerCut,
     rangePlan, rangeIn, cutFromClip, adoptIn, setOnAdopt, clipHTML, bindClip, alignVideo, alignAll };
 })();

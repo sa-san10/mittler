@@ -45,6 +45,16 @@ with sync_playwright() as p:
     pg.click('#metaTabs .tab:has-text("歌詞")')
     n0 = len(meta(first, 'lyrics')['items'])
     rows = pg.eval_on_selector_all('#metaBody .mrow', 'els => els.length'); check(rows == n0, f'歌詞の項目が並ぶ（{rows}）')
+    check(pg.evaluate("""() => {
+        const rows = () => document.querySelectorAll('#metaBody .mrow');
+        const [a, b] = rows(), field = a.querySelector('textarea'), original = field.value;
+        field.value = 'temporary';
+        field.dispatchEvent(new Event('input', {bubbles:true}));
+        buildMetaPanel();
+        const [next, other] = rows();
+        return next !== a && b === other && next.querySelector('textarea').value === original
+            && +other.dataset.gen === MITTLER_EDITOR.metaGen && +a.dataset.gen !== MITTLER_EDITOR.metaGen;
+    }"""), '一覧を更新すると入力済みの欄は作り直し、未変更の行は新しい世代で再利用する')
     # 文字を直す
     ta = pg.locator('#metaBody .mrow[data-i="0"] textarea'); ta.fill('テストで直した歌詞'); ta.dispatch_event('change')
     tl = saved(pg); check(meta(tl, 'lyrics')['items'][0]['text'] == 'テストで直した歌詞', '歌詞の文字を直すとファイルに入る')
@@ -71,6 +81,11 @@ with sync_playwright() as p:
     it1 = meta(first, 'lyrics')['items'][1]
     pg.evaluate(f"window.MITTLER_EDITOR.seek({(it1['start'] + it1['end']) / 2})")
     now = pg.eval_on_selector_all('#metaBody .mrow.now', 'els => els.map(e => +e.dataset.i)'); check(now == [1], f'今の時刻の項目に印（{now}）')
+    for t in (it1['end'], meta(first, 'lyrics')['items'][0]['start']):
+        pg.evaluate('t => MITTLER_EDITOR.seek(t)', t)
+        now = pg.eval_on_selector_all('#metaBody .mrow.now', 'els => els.map(e => +e.dataset.i)')
+        current = next((i for i, it in enumerate(meta(tl, 'lyrics')['items']) if it['start'] <= t < it['end']), None)
+        check(now == ([] if current is None else [current]), f'項目の終端と巻き戻しで前の印が残らない（{t} → {now}）')
     # 取り消しで全部戻す
     while pg.evaluate('window.MITTLER_EDITOR.undo.length') > 0:
         pg.click('#undo')

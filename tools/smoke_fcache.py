@@ -138,6 +138,33 @@ def check_dependencies(f, tl):
     check(path != master.interp_path(f.parent, 'hash', 'anime', 1280, args), '補間：RIFE のモデルを区別する')
 
 
+def check_windows(f, tl):
+    from mittler import fcache
+    from mittler.engine import Engine
+
+    clips = [(6, 9), (3, 4), (1, 8), (4, 6), (6, 7), (3, 4), (15, float('inf'))]
+    windows = fcache._TrackWindows(clips)
+    spans = [(t - fcache.PAD, t + fcache.PAD) for t in (6, 0, 15, 4, 11, 2, 5, 3, 20)]
+    check(all(sorted(windows.overlapping(lo, hi)) == sorted(x for x in clips if x[0] < hi and x[1] > lo)
+              for lo, hi in spans), '鍵：重複・重なり・境界・逆方向で候補が全件走査と一致')
+
+    sample = copy.deepcopy(tl)
+    sample['meta'] = [dict(id='cuts', kind='cuts', items=[
+        dict(start=s, end=s + 1, label=label) for s, label in [(3, 'b'), (1, 'a'), (3, 'c'), (7, 'd')]])]
+    write(f, sample)
+    eng = Engine(f)
+    try:
+        check([eng.cut_at(t)['label'] for t in (0, 2, 3, 9, 1)] == list('aacda'),
+              'カット：先頭より前・同時刻の後勝ち・末尾・巻き戻し')
+        frame = eng.render(0)
+        original = frame.copy()
+        frame[:] = 0
+        check(original.any() and np.array_equal(eng.render(0), original), 'v7 のないコマを書き換えても素材に影響しない')
+    finally:
+        eng.close()
+    write(f, tl)
+
+
 def free_port():
     s = socket.socket()
     s.bind(('127.0.0.1', 0))
@@ -164,6 +191,7 @@ def main():
     from mittler.engine import Engine
 
     # ---- 鍵
+    check_windows(f, tl)
     check_dependencies(f, tl)
     k0 = keys(f)
     check(all(k0.values()) and len(set(k0.values())) == 4, '鍵：コマごとに作れて、時刻で違う')

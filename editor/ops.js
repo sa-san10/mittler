@@ -145,22 +145,31 @@
   // 字幕を作る・前に作った字幕（from_tts）の時間を合わせ直す（手で直した文はそのまま）→ {made, upd, kept}
   function subsFromLines(tl, lines, E) {
     let made = 0, upd = 0, kept = 0;
-    const subs = () => tl.tracks.filter(t => t.kind === 'subtitle');
-    let tr = subs().find(t => t.clips.some(c => c.from_tts)) || subs().find(t => !t.clips.length);
-    if (!tr) { tr = { id: E.uid('t_subtitle'), name: E.t('track.subFromLines'), kind: 'subtitle', clips: [] }; tl.tracks.splice(0, 0, tr); }
-    const style = (tr.clips.find(c => c.style) || subs().flatMap(t => t.clips).find(c => c.style) || {}).style;
+    const subs = tl.tracks.filter(t => t.kind === 'subtitle');
+    let tr = subs.find(t => t.clips.some(c => c.from_tts)) || subs.find(t => !t.clips.length);
+    if (!tr) {
+      tr = { id: E.uid('t_subtitle'), name: E.t('track.subFromLines'), kind: 'subtitle', clips: [] };
+      tl.tracks.unshift(tr); subs.unshift(tr);
+    }
+    // 同じセリフを指す字幕が複数あれば、従来の find と同じく最初の字幕だけ直す。
+    const byLine = new Map();
+    let style = tr.clips.find(c => c.style)?.style;
+    for (const track of subs) for (const x of track.clips) {
+      if (!byLine.has(x.from_tts)) byLine.set(x.from_tts, x);
+      if (!style && x.style) style = x.style;
+    }
     for (const c of lines) {
-      const text = cleanLine(c.text), ex = subs().flatMap(t => t.clips).find(x => x.from_tts === c.id);
+      const text = cleanLine(c.text), ex = byLine.get(c.id);
       if (ex) {
         if (ex.text === ex.from_tts_text) ex.text = text; else kept++;
         ex.from_tts_text = text; ex.start = c.start; ex.dur = c.dur; upd++;
       } else {
         const x = { id: E.uid('sub'), type: 'subtitle', start: c.start, dur: c.dur, text, from_tts: c.id, from_tts_text: text };
         if (style) x.style = JSON.parse(JSON.stringify(style));
-        tr.clips.push(x); made++;
+        tr.clips.push(x); byLine.set(c.id, x); made++;
       }
     }
-    for (const t of subs()) t.clips.sort((a, b) => a.start - b.start);
+    for (const t of subs) t.clips.sort((a, b) => a.start - b.start);
     return { made, upd, kept };
   }
 
@@ -350,14 +359,35 @@
         c.start = r6(it.start); c.dur = r6(it.end - it.start);
       }
     }
-    function mismatch(it) {
-      const ps = refs(lab(it)).filter(({ c }) => isPic(c) && !c.disabled).map(({ c }) => c); if (!ps.length) return null;
-      const m = cutsMeta(), i = m ? m.items.indexOf(it) : -1, nx = m && m.items[i + 1], tol = 0.5 / fps;
-      const lo = Math.min(...ps.map(c => c.start)), hi = Math.max(...ps.map(c => c.start + c.dur));
-      const out = (i > 0 && lo < it.start - tol) || (nx && hi > nx.start + tol);
-      const hole = lo > it.start + tol || hi < (nx ? nx.start : it.end) - tol;
-      return out || hole ? { lo, hi } : null;
+    // 一覧の描き直し・一括調整のたびに一度だけ集計。編集をまたいで保持しない。
+    function pictureLookup(m) {
+      const groups = new Map(), positions = new Map();
+      if (m) m.items.forEach((it, i) => positions.set(it, i));
+      for (const tr of tl.tracks || []) for (const c of tr.clips || []) {
+        if (c.cut == null || !isPic(c) || c.disabled) continue;
+        const key = String(c.cut);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(c);
+      }
+      return it => {
+        const ps = groups.get(lab(it)), i = positions.get(it);
+        if (!ps || i == null) return null;
+        const nx = m.items[i + 1], end = nx ? nx.start : it.end, tol = 0.5 / fps;
+        const lo = Math.min(...ps.map(c => c.start)), hi = Math.max(...ps.map(c => c.start + c.dur));
+        const head = (i > 0 && lo < it.start - tol) || lo > it.start + tol;
+        const tail = (nx && hi > end + tol) || hi < end - tol;
+        return head || tail ? { ps, lo, hi, head, tail, end } : null;
+      };
     }
+    function mismatches(items) {
+      const lookup = pictureLookup(cutsMeta()), out = new Map();
+      for (const it of items) {
+        const w = lookup(it);
+        if (w) out.set(it, { lo: w.lo, hi: w.hi });
+      }
+      return out;
+    }
+    const mismatch = it => mismatches([it]).get(it) || null;
     const E_ = (k, c, v) => E.L('cm.err.' + k, Object.assign({ c: E.name(c) }, v || {}));
     function prepHead(c, dt) {
       if (c.dur - dt < FR - EPS) return { err: E_('outside', c) };
@@ -392,16 +422,15 @@
       }
       return { apply };
     }
-    function prepAlign(m, it) {
-      const ps = refs(lab(it)).filter(({ c }) => isPic(c) && !c.disabled).map(({ c }) => c); if (!ps.length) return { ops: [] };
-      const i = m.items.indexOf(it), nx = m.items[i + 1], tol = 0.5 / fps;
-      const lo = Math.min(...ps.map(c => c.start)), hi = Math.max(...ps.map(c => c.start + c.dur)), End = nx ? nx.start : it.end;
+    function prepAlign(m, it, lookup = pictureLookup(m)) {
+      const w = lookup(it); if (!w) return { ops: [] };
+      const { ps, lo, hi, head, tail, end: End } = w, tol = 0.5 / fps;
       const ops = [], what = [];
-      if ((i > 0 && lo < it.start - tol) || lo > it.start + tol) {
+      if (head) {
         for (const c of ps.filter(c => Math.abs(c.start - lo) < tol)) { const p = prepHead(c, it.start - c.start); if (p.err) return p; ops.push(p.apply); }
         what.push(E.L('cm.whatHead', { a: fmt(lo), b: fmt(it.start) }));
       }
-      if ((nx && hi > nx.start + tol) || hi < End - tol) {
+      if (tail) {
         for (const c of ps.filter(c => Math.abs(c.start + c.dur - hi) < tol)) { const p = prepTail(c, End); if (p.err) return p; ops.push(p.apply); }
         what.push(E.L('cm.whatTail', { a: fmt(hi), b: fmt(End) }));
       }
@@ -410,10 +439,9 @@
     // 映像をカットに合わせる準備：{todo:[[it, p], …]} か {err（そのカットのラベル label と理由）}。直すのは applyAlign
     function planAlign(items) {
       const m = cutsMeta(); if (!m) return { todo: [] };
-      const todo = [];
+      const todo = [], lookup = pictureLookup(m);
       for (const it of items) {
-        if (!m.items.includes(it) || !mismatch(it)) continue;
-        const p = prepAlign(m, it); if (p.err) return { err: p.err, label: lab(it) };
+        const p = prepAlign(m, it, lookup); if (p.err) return { err: p.err, label: lab(it) };
         if (p.ops.length) todo.push([it, p]);
       }
       return { todo };
@@ -558,7 +586,7 @@
     }
     const itemAt = (m, t) => m.items.find(x => t >= x.start && t < x.end);
     const byLabel = label => { const m = cutsMeta(); return m && m.items.find(x => lab(x) === String(label)); };
-    return { lab, refs, cutsMeta, nextLabel, syncPerCut, mismatch, prepHead, prepTail, prepAlign, planAlign, applyAlign, edgeRange, applyEdge, picSplittable, whyNot,
+    return { lab, refs, cutsMeta, nextLabel, syncPerCut, mismatch, mismatches, prepHead, prepTail, prepAlign, planAlign, applyAlign, edgeRange, applyEdge, picSplittable, whyNot,
       splitErr, splitIn, absorbIn, renameIn, autoLabel, rangePlan, rangeIn, ensureCuts, ensureNotes, cutFromClipIn, onAdopt, adoptIn, setOnAdoptIn, firstCutIn, itemAt, byLabel, snapFrame };
   }
 

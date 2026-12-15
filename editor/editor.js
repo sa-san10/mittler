@@ -104,10 +104,13 @@ function cutAt(t) {
   const m = (S.tl.meta || []).find(x => x.kind === 'cuts'); if (!m) return null;
   let c = m.items[0]; for (const x of m.items) if (t >= x.start) c = x; return c;
 }
+function setPlaybackText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
 function draw() {
-  $('time').textContent = fmt(S.t); $('frame').textContent = 'f' + Math.round(S.t * fps());
+  setPlaybackText($('time'), fmt(S.t)); setPlaybackText($('frame'), 'f' + Math.round(S.t * fps()));
   $('playhead').style.left = (S.t * S.pps) + 'px';
-  const c = cutAt(S.t); $('cutNow').textContent = c ? $t('cut.label', { label: c.label }) : '';
+  const c = cutAt(S.t); setPlaybackText($('cutNow'), c ? $t('cut.label', { label: c.label }) : '');
   if (!S.playing && !(window.MITTLER_TAKEVIEW && MITTLER_TAKEVIEW.isOpen())) requestExact();  // テイクの動画を見ているあいだは描かない（plan.js）
   showMetaNow();
   if (c && c.label !== S.gradeCut) buildGradePanel();
@@ -382,7 +385,8 @@ function opsEnv() {
 }
 // 映像クリップのスタートフレーム（小さな絵）：URL にクリップの中身の印を付けて、ブラウザに覚えてもらう。読み込むのは同時に2つまで、再生中は読まない
 // （いっぺんに頼むと、ブラウザの同時接続（6本）が埋まって再生用の動画が読めなくなり、リアルタイム描画に落ちていた。2026-10-21）
-const THUMB_OK = new Set(), THUMB_INFLIGHT = new Set(); const thumbQ = []; let thumbBusy = 0;
+const THUMB_OK = new Set(), THUMB_INFLIGHT = new Set(), thumbTargets = new Map();
+let thumbQ = [];
 function thumbUrl(c) {
   const sig = JSON.stringify([c.src, c.in || 0, c.speed || 1, c.warp || null, c.land || 0, c.land ? c.dur : 0]);
   let h = 0; for (let i = 0; i < sig.length; i++) h = (h * 31 + sig.charCodeAt(i)) | 0;
@@ -391,24 +395,35 @@ function thumbUrl(c) {
 function loadThumbs() {
   const wr = $('lanesWrap'), vx0 = wr ? wr.scrollLeft : 0, vx1 = vx0 + (wr ? wr.clientWidth : 2000);
   const vis = [], rest = [];
+  // 総入れ替え後の要素だけを参照し、消えたクリップの待ち行列と古い URL を残さない。
+  thumbTargets.clear();
   for (const el of document.querySelectorAll('#laneList .clip.thumb[data-thumb]')) {
     const u = el.dataset.thumb;
-    if (THUMB_OK.has(u)) { el.style.backgroundImage = `url('${u}')`; continue; }
-    if (THUMB_INFLIGHT.has(u) || thumbQ.includes(u)) continue;
+    if (thumbTargets.has(u)) { thumbTargets.get(u).push(el); continue; }
+    thumbTargets.set(u, [el]);
+    if (THUMB_OK.has(u) || THUMB_INFLIGHT.has(u)) continue;
     const x0 = parseFloat(el.style.left) || 0, x1 = x0 + (parseFloat(el.style.width) || 0);
     if (x1 >= vx0 && x0 <= vx1) vis.push(u); else rest.push(u);
   }
-  for (const u of vis.reverse()) if (!thumbQ.includes(u)) thumbQ.unshift(u);  // 画面内のクリップを優先
-  for (const u of rest) if (!thumbQ.includes(u)) thumbQ.push(u);
+  for (const u of THUMB_OK) if (!thumbTargets.has(u)) THUMB_OK.delete(u);
+  thumbQ = vis.concat(rest).reverse();  // 画面内のクリップを優先。末尾から取り出す
   pumpThumbsUi();
 }
 function pumpThumbsUi() {
-  while (thumbBusy < 2 && thumbQ.length && !S.playing) {
-    const u = thumbQ.shift(); if (THUMB_OK.has(u) || THUMB_INFLIGHT.has(u)) continue;
-    thumbBusy++; THUMB_INFLIGHT.add(u);
+  while (THUMB_INFLIGHT.size < 2 && thumbQ.length && !S.playing) {
+    const u = thumbQ.pop();
+    THUMB_INFLIGHT.add(u);
     const im = new Image();
-    im.onload = () => { THUMB_OK.add(u); THUMB_INFLIGHT.delete(u); thumbBusy--; document.querySelectorAll(`#laneList .clip.thumb[data-thumb="${CSS.escape(u)}"]`).forEach(el => { el.style.backgroundImage = `url('${u}')`; }); pumpThumbsUi(); };
-    im.onerror = () => { THUMB_INFLIGHT.delete(u); thumbBusy--; pumpThumbsUi(); };
+    const done = () => { THUMB_INFLIGHT.delete(u); pumpThumbsUi(); };
+    im.onload = () => {
+      const targets = thumbTargets.get(u);
+      if (targets) {
+        THUMB_OK.add(u);
+        for (const el of targets) el.style.backgroundImage = `url('${u}')`;
+      }
+      done();
+    };
+    im.onerror = done;
     im.src = u;
   }
 }
@@ -455,8 +470,9 @@ function metaHTML(m) {
   const tip = $t(isCut ? 'meta.cutItemTip' : 'meta.itemTip');
   const items = m.items || [];
   if (!items.length && (isCut || m.kind === 'notes')) return `<div class="mhint">${$t(isCut ? 'meta.emptyCuts' : 'meta.emptyNotes')}</div>`;
+  const warnings = isCut && CM ? CM.mismatches(items) : null;
   return items.map((it, i) => {
-    const w = isCut && CM ? CM.mismatch(it) : null;
+    const w = warnings?.get(it);
     return `<div class="item ${esc(m.kind)}${ed ? ' ed' : ''}${it === ms ? ' sel' : ''}${w ? ' warn' : ''}" data-meta="${esc(m.id)}" data-i="${i}" style="left:${it.start * S.pps}px;width:${Math.max(3, (it.end - it.start) * S.pps)}px" title="${esc(txt(it))}${w ? '\n' + esc(CM.warnText(it, w)) : ''}${ed ? tip : ''}">${ed ? '<i class="grip l"></i><i class="grip r"></i>' : ''}${w ? MITTLER_ICON('triangle-alert') + ' ' : ''}${esc(txt(it))}</div>`;
   }).join('');
 }
@@ -836,16 +852,40 @@ function metaFields(m) {  // 項目の中の、テキストボックスで直す
   if (m.kind === 'dialogue') return [['who', $L('mf.who')], ['text', $L('mf.line')]];
   return [['text', '']];
 }
+let metaRows = [], metaMarkup = [];
+const editedMetaRows = new WeakSet();
+function renderMetaRows(buttons, rows, previous, gen) {
+  const body = $('metaBody');
+  // 同じ項目が同じ位置に残るときだけ再利用。編集中の値やエラー表示は HTML だけでは比較できない。
+  if (rows.length && rows.length === metaRows.length && previous[0] === S.metaItems[0]) {
+    body.firstElementChild.outerHTML = buttons;
+    for (let i = 0; i < rows.length; i++) {
+      const row = metaRows[i];
+      if (previous[i] !== S.metaItems[i] || rows[i] !== metaMarkup[i] || editedMetaRows.has(row) || row.contains(document.activeElement)) {
+        row.outerHTML = rows[i];
+      } else {
+        row.classList.remove('now', 'picked');
+      }
+    }
+  } else {
+    body.innerHTML = buttons + rows.join('');
+  }
+  metaMarkup = rows;
+  metaRows = body.querySelectorAll('.mrow');
+  for (const row of metaRows) row.dataset.gen = gen;
+}
 function buildMetaPanel() {
   if (!S.tl) return;
   const ms = metaList();
-  if (!ms.length) { $('metaTabs').innerHTML = ''; $('metaBody').innerHTML = `<div class="empty">${$t('meta.none')}</div>`; return; }
+  if (!ms.length) { metaRows = []; metaMarkup = []; S.metaItems = []; S.metaNow = -2; $('metaTabs').innerHTML = ''; $('metaBody').innerHTML = `<div class="empty">${$t('meta.none')}</div>`; return; }
   if (!ms.some(m => m.id === S.metaTab)) S.metaTab = (ms.find(m => m.kind === 'lyrics') || ms[0]).id;
   $('metaTabs').innerHTML = ms.map(m => `<button class="tab${m.id === S.metaTab ? ' on' : ''}" data-id="${esc(m.id)}"${m.kind === 'cuts' ? ` title="${esc($t('meta.cutNote'))}"` : ''}>${esc(m.name || KIND[m.kind] || m.kind)}<span class="n">${m.items.length}</span></button>`).join('');
   const m = curMeta(), isCut = m.kind === 'cuts', CM = window.MITTLER_CUTMETA;
   // 行 i が指す項目（並び直しのあとも、作ったときの項目を指す）と世代。作り直しで外れる古い欄が
   // フォーカスを失うときに出す change は、古い世代なので無視する（新しい並びの別の項目に当たっていた）
-  S.metaItems = m.items.slice(); const gen = ++S.metaGen;
+  const previous = S.metaItems, gen = ++S.metaGen;
+  S.metaItems = m.items.slice();
+  const warnings = isCut && CM ? CM.mismatches(m.items) : null;
   const rows = m.items.map((it, i) => {
     const fs = metaFields(m).map(([k, nm]) => {
       const v = it[k] == null ? '' : it[k];
@@ -854,26 +894,29 @@ function buildMetaPanel() {
     }).join('');
     const times = `<input class="ms" type="number" step="${1 / fps()}" value="${+it.start.toFixed(3)}">${$t('sep.range')}<input class="me" type="number" step="${1 / fps()}" value="${+it.end.toFixed(3)}">`;
     if (isCut) {  // カット：ラベル・つなぐ・消す・時刻（頭・終わりを変えると隣のカットも一緒。cutmeta.js）
-      const w = CM ? CM.mismatch(it) : null;
-      return `<div class="mrow cutrow${w ? ' warn' : ''}" data-i="${i}" data-gen="${gen}"><div class="mhead"><button class="jump" title="${esc($t('meta.jump'))}">${$t('meta.cut')}</button>`
+      const w = warnings?.get(it);
+      return `<div class="mrow cutrow${w ? ' warn' : ''}" data-i="${i}"><div class="mhead"><button class="jump" title="${esc($t('meta.jump'))}">${$t('meta.cut')}</button>`
         + `<input class="mlabel" type="text" value="${esc(it.label)}" title="${esc($t('meta.labelTip'))}">`
         + `<button class="mjp" title="${esc($t('meta.joinPrev'))}" ${i ? '' : 'disabled'}>←</button><button class="mjn" title="${esc($t('meta.joinNext'))}" ${i < m.items.length - 1 ? '' : 'disabled'}>→</button>`
         + `<button class="mdel" title="${esc($t('meta.delCut'))}" ${m.items.length > 1 ? '' : 'disabled'}>×</button></div>`
         + `<div class="mhead">${times}</div>${w ? `<div class="mwarn">${MITTLER_ICON('triangle-alert')} ${esc(CM.warnText(it, w))}<br><button class="malign" title="${esc($t('meta.align.tip'))}">${$t('meta.align')}</button></div>` : ''}${fs}</div>`;
     }
-    return `<div class="mrow" data-i="${i}" data-gen="${gen}"><div class="mhead"><button class="jump" title="${esc($t('meta.jump'))}">${fmt(it.start)}</button>${times}<button class="mdel" title="${esc($t('meta.del'))}">×</button></div>${fs}</div>`;
-  }).join('');
-  $('metaBody').innerHTML = (isCut
-    ? `<div class="btns"><button id="mSplit" title="${esc($t('meta.cutNote'))}">${$t(m.items.length ? 'meta.split' : 'meta.firstCut')}</button>${(() => { const n = CM ? m.items.filter(x => CM.mismatch(x)).length : 0; return n ? `<button id="mAlignAll" title="${esc($t('meta.alignAll.tip'))}">${$t('meta.alignAll', { n })}</button>` : ''; })()}</div>`
-    : `<div class="btns"><button id="mAdd">${$t('meta.addHere')}</button></div>`) + rows;
+    return `<div class="mrow" data-i="${i}"><div class="mhead"><button class="jump" title="${esc($t('meta.jump'))}">${fmt(it.start)}</button>${times}<button class="mdel" title="${esc($t('meta.del'))}">×</button></div>${fs}</div>`;
+  });
+  const buttons = isCut
+    ? `<div class="btns"><button id="mSplit" title="${esc($t('meta.cutNote'))}">${$t(m.items.length ? 'meta.split' : 'meta.firstCut')}</button>${warnings?.size ? `<button id="mAlignAll" title="${esc($t('meta.alignAll.tip'))}">${$t('meta.alignAll', { n: warnings.size })}</button>` : ''}</div>`
+    : `<div class="btns"><button id="mAdd">${$t('meta.addHere')}</button></div>`;
+  renderMetaRows(buttons, rows, previous, gen);
   S.metaNow = -2; updateMetaNow(true);
 }
 function updateMetaNow(force) {
   const m = S.tl && curMeta(); if (!m) return;
   const i = S.metaItems.findIndex(x => S.t >= x.start && S.t < x.end);
-  if (i === S.metaNow && !force) return; S.metaNow = i;
-  document.querySelectorAll('#metaBody .mrow').forEach(el => el.classList.toggle('now', +el.dataset.i === i));
-  const el = document.querySelector(`#metaBody .mrow[data-i="${i}"]`);
+  if (i === S.metaNow && !force) return;
+  metaRows[S.metaNow]?.classList.remove('now');
+  S.metaNow = i;
+  const el = metaRows[i];
+  el?.classList.add('now');
   if (el && !$('metaBody').contains(document.activeElement)) el.scrollIntoView({ block: 'nearest' });
 }
 $('metaTabs').addEventListener('click', e => { const b = e.target.closest('.tab'); if (!b) return; S.metaTab = b.dataset.id; buildMetaPanel(); });
@@ -897,10 +940,14 @@ $('metaBody').addEventListener('click', e => {
   }
   if (e.target.classList.contains('mdel')) { change(() => { const k = m.items.indexOf(it); if (k >= 0) m.items.splice(k, 1); }, { keepForm: true }); buildMetaPanel(); }
 });
-$('metaBody').addEventListener('input', e => { if (e.target.tagName === 'TEXTAREA') { e.target.style.height = 'auto'; e.target.style.height = e.target.scrollHeight + 2 + 'px'; } });
+$('metaBody').addEventListener('input', e => {
+  const row = e.target.closest('.mrow'); if (row) editedMetaRows.add(row);
+  if (e.target.tagName === 'TEXTAREA') { e.target.style.height = 'auto'; e.target.style.height = e.target.scrollHeight + 2 + 'px'; }
+});
 $('metaBody').addEventListener('change', e => {
   // 作り直しで外れた古い欄からの合図（入力中に並び直したときの blur など）は無視する
   const m = curMeta(), row = e.target.closest('.mrow'); if (!m || !row || +row.dataset.gen !== S.metaGen) return; const it = S.metaItems[+row.dataset.i]; if (!it || !m.items.includes(it)) return;
+  editedMetaRows.add(row);
   const cl = e.target.classList;
   if (cl.contains('mlabel') && window.MITTLER_CUTMETA) { if (!MITTLER_CUTMETA.rename(m, it, e.target.value)) e.target.value = it.label; return; }  // カットのラベル（参照も一緒に）
   if (cl.contains('mtext')) change(() => { it[e.target.dataset.k] = e.target.value; }, { keepForm: true });

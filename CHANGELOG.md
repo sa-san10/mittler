@@ -3,6 +3,13 @@
 Notable changes to Mittler. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions before 0.9.0 were development builds used by the author and were not published; they are summarized here so the history of each feature is visible.
 
+## [0.11.2] (alpha) - 2026-12-14
+
+### Changed
+- The editor reuses unchanged rows in the metadata panel and prioritizes visible video thumbnails when the timeline changes.
+- Cut alignment checks and batch subtitle updates now look up matching clips in a single pass.
+- The renderer finds clips for the frame cache faster and skips unnecessary floating-point conversions on frames without active v7 effects.
+
 ## [0.11.1] (alpha) - 2026-12-12
 
 ### Fixed

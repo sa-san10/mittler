@@ -52,6 +52,11 @@ try:
         check(pg.evaluate("() => window.MITTLER_EDITOR.tl.tracks.find(t => t.from_video).name") == '動画の音', '「動画の音」のトラック')
         check(pg.evaluate('() => window.MITTLER_EDITOR.multi.size') == 2, '動画を選ぶと音も一緒に選ばれる')
         vid, aid = v[0]['id'], a[0]['id']
+        pg.wait_for_function("""() => {
+            const clips = [...document.querySelectorAll('#laneList .clip.thumb')];
+            return clips.length === 1 && clips[0].style.backgroundImage.includes('/api/thumb');
+        }""", timeout=30000)
+        check(True, '動画のサムネイルが表示される')
         pg.wait_for_selector(clip_sel(aid) + ' .wave', timeout=30000)
         check('api/wave' in pg.get_attribute(clip_sel(aid) + ' .wave', 'style'), '音のクリップに波形')
         # 再生位置で分割（Ctrl+K）
@@ -59,6 +64,11 @@ try:
         pg.keyboard.press('Control+k')
         v, a = pg.evaluate(VIDS), pg.evaluate(AUS)
         rv = [x for x in v if x['start'] == 2]; ra = [x for x in a if x['start'] == 2]
+        pg.wait_for_function("""() => {
+            const clips = [...document.querySelectorAll('#laneList .clip.thumb')];
+            return clips.length === 2 && clips.every(el => el.style.backgroundImage.includes('/api/thumb'));
+        }""", timeout=30000)
+        check(True, '分割して一覧を作り直したあとも左右のサムネイルが表示される')
         check(len(v) == 2 and len(a) == 2 and rv and ra and rv[0]['in'] == 2 and ra[0]['in'] == 2 and rv[0]['link'] == ra[0]['link'] and rv[0]['link'] != v[0]['link'] or False,
               f'Ctrl+K で動画も音も 2 秒で分かれ、右は素材の 2 秒から・右どうしで新しいリンク（{v}／{a}）')
         # カット道具

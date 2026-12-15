@@ -25,7 +25,9 @@ import os
 import re
 import threading
 import time
+from bisect import bisect_left, bisect_right
 from contextlib import contextmanager
+from itertools import accumulate
 from pathlib import Path
 
 import numpy as np
@@ -99,6 +101,20 @@ def batch(eng):
         eng._fcache_memo = prev
 
 
+class _TrackWindows:
+    """開始時刻順の候補を絞る。長いクリップの途中に短いものが重なっても取りこぼさない。"""
+
+    def __init__(self, clips):
+        self.clips = sorted(clips, key=lambda x: x[0])
+        self.starts = [x[0] for x in self.clips]
+        self.ends = list(accumulate((x[1] for x in self.clips), max))
+
+    def overlapping(self, start, end):
+        right = bisect_left(self.starts, end)
+        left = bisect_right(self.ends, start, 0, right)
+        return [x for x in self.clips[left:right] if x[1] > start]
+
+
 class _Index:
     """タイムラインを読んだときに 1 回作る（Engine.load のたびに作り直す）"""
 
@@ -109,13 +125,23 @@ class _Index:
         settings = {k: v for k, v in (tl.get('settings') or {}).items() if k != 'cache'}
         tracks = [tr for tr in tl.get('tracks', []) if tr.get('kind') in VISUAL]
         order = [[tr.get('id'), tr.get('kind'), bool(tr.get('hidden'))] for tr in tracks if tr.get('kind') not in SOUND]
+        root = eng.root.resolve()
+        self.root_dirs = {str(root), *(str(q) for q in root.parents)}
         self.gfiles = sorted(self._files({'top': top, 'settings': settings}))
         self.gsig = _h({'v': VERSION, 'top': top, 'settings': settings, 'order': order})
         self.clips = []  # (start, end, kind, effect, cut, hash, files)
         self.scene = []
+        self.windows = []
+        self.cut_labels = [str(c.get('label')) for c in eng.cuts]
+        self.cut_indices = {}
+        for i, label in enumerate(self.cut_labels):
+            self.cut_indices.setdefault(label, i)  # 同じラベルがあれば先頭
+        self.cut_videos = {}
+        self.blender_clips = [c for c in eng.effect_clips if c.get('effect') == 'blender3d']
         for tr in tracks:
             if tr.get('hidden'):
                 continue
+            first = len(self.clips)
             for c in tr.get('clips', []):
                 try:
                     s, d = float(c.get('start', 0)), float(c.get('dur', 0))
@@ -123,8 +149,13 @@ class _Index:
                     s, d = 0.0, float('inf')
                 eff = c.get('effect') or ('subtitle' if tr.get('kind') == 'subtitle' else None)
                 self.clips.append((s, s + d, tr.get('kind'), eff, c.get('cut'), _h({'track': tr.get('id'), 'clip': c}), sorted(self._files(c))))
+                if tr.get('kind') in ('video', 'plan') and c.get('cut') is not None:
+                    self.cut_videos.setdefault(str(c['cut']), []).append(self.clips[-1])
                 if eng.has_scene and tr.get('kind') == 'effect' and not c.get('disabled') and eng._stage(eff) == 'scene':
                     self.scene.append((c, self.clips[-1]))
+            if tr.get('kind') not in SOUND and len(self.clips) > first:
+                self.windows.append((tr['kind'], _TrackWindows(self.clips[first:])))
+        self.order = {x[5]: i for i, x in enumerate(self.clips)}
         self.all_sig = _h([x[5] for x in self.clips])
         self.all_files = sorted({f for x in self.clips for f in x[6]})
         self.all_sig_nosub = _h([x[5] for x in self.clips if x[2] != 'subtitle'])
@@ -157,7 +188,7 @@ class _Index:
     def _files(self, v):
         """値の中の、作品の root の下に実在するファイル・フォルダを指す文字列（serve.media_files の walk と同じ考え。フォルダはマスクの置き場など）"""
         out, root = set(), self.eng.root
-        top = {str(root.resolve())} | {str(q) for q in root.resolve().parents}  # 作品の根とその上のフォルダは入れない（タイムラインの "root": "." など。
+        top = self.root_dirs  # 作品の根とその上のフォルダは入れない（タイムラインの "root": "." など。
         # フォルダの更新時刻は、書き出しのファイルができるだけで変わる）
 
         def walk(x, depth=0):
@@ -220,12 +251,14 @@ class _Index:
         memo = getattr(eng, '_fcache_memo', None)
         no_ass = bool(getattr(eng, 'ass_mode', False) and not getattr(eng, 'ass_burn', True))
         w0, w1 = t - PAD, t + PAD
-        sel = [x for x in self.clips if x[0] < w1 and x[1] > w0 and x[2] not in SOUND and (not no_ass or x[2] != 'subtitle')]
+        sel = []
+        for kind, windows in self.windows:
+            if not no_ass or kind != 'subtitle':
+                sel.extend(windows.overlapping(w0, w1))
         if eng.cuts:  # そのカットと前後のカットの映像（切り替え・コマ止めがカットの頭まで戻る）
-            labels = [str(c['label']) for c in eng.cuts]
-            i = labels.index(str(eng.cut_at(t)['label'])) if str(eng.cut_at(t)['label']) in labels else 0
-            near = set(labels[max(0, i - 1):i + 2])
-            sel += [x for x in self.clips if x[2] in ('video', 'plan') and x[4] is not None and str(x[4]) in near]
+            i = self.cut_indices.get(str(eng.cut_at(t)['label']), 0)
+            for label in set(self.cut_labels[max(0, i - 1):i + 2]):
+                sel.extend(self.cut_videos.get(label, ()))
         if self.scene:  # カットの最後の映像が表示され続ける場合、同じ端の scene も区間外までかかる
             label = str(eng.cut_at(t)['label'])
             video = eng._pick_clip(t, label)
@@ -257,7 +290,10 @@ class _Index:
         else:
             # 重複した選択だけ除き、タイムライン上の相対順を保つ。範囲外への挿入は影響しない。
             selected = {x[5] for x in sel}
-            hashes = [x[5] for x in self.clips if x[5] in selected]
+            if len(self.order) == len(self.clips) and len(selected) < len(self.clips) // 2:
+                hashes = sorted(selected, key=self.order.__getitem__)
+            else:  # 同一内容が複数ある場合は個数も保つ。広い範囲なら全体から拾う方が安い
+                hashes = [x[5] for x in self.clips if x[5] in selected]
             files = sorted({f for x in sel for f in x[6]})
         bl = self._blender(t)
         if bl is False:
@@ -276,8 +312,8 @@ class _Index:
     def _blender(self, t):
         """そのコマにかかる Blender の 3D のクリップの、ためた絵のファイルの更新時刻（描き直したら変わる）。描き方が決められなければ False（ためない）"""
         out = []
-        for c in self.eng.effect_clips:
-            if c.get('effect') != 'blender3d' or not (float(c['start']) <= t < float(c['start']) + float(c['dur'])):
+        for c in self.blender_clips:
+            if not (float(c['start']) <= t < float(c['start']) + float(c['dur'])):
                 continue
             try:
                 from . import blender

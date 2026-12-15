@@ -3,6 +3,7 @@
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -100,13 +101,16 @@ def stop_runner(server, project):
 def run(folder, case, render_python):
     from smoke_api import Server
     timeline, extra = prepare(folder, case)
+    # サーバーとフックが同じ recent.json を使い、他の試験や作業中の作品とは共有しない。
+    temp = {key: str(folder) for key in ('TEMP', 'TMP', 'TMPDIR')}
     env = {'MITTLER_JOBS_IDLE': '3', 'MITTLER_PRESETS': str(folder / 'presets'), 'MITTLER_MYDRIVE': str(folder / 'drive'),
-           'MITTLER_H3_ROOT': str(folder / 'drive' / 'H3_tasks')}
+           'MITTLER_H3_ROOT': str(folder / 'drive' / 'H3_tasks'), **temp}
     server = Server(timeline, folder / 'server.log', 'http://127.0.0.1:1',
                     render_python=render_python, env_overrides=env)
     try:
         args = [server.url] + ([] if case == 'cut' else ['--timeline']) + [str(timeline)] + extra
-        return subprocess.run([sys.executable, '-X', 'utf8', str(TOOLS / f'smoke_{case}.py'), *args]).returncode
+        return subprocess.run([sys.executable, '-X', 'utf8', str(TOOLS / f'smoke_{case}.py'), *args],
+                              env={**os.environ, **temp}).returncode
     finally:
         try:
             if case == 'plan':

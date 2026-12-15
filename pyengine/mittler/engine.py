@@ -39,6 +39,7 @@ import os
 import subprocess
 import sys
 import time
+from bisect import bisect_right
 from pathlib import Path
 
 import numpy as np
@@ -526,6 +527,7 @@ class Engine:
         self.beats = Beats([tuple(b) for b in self._meta_kind('beats').get('items', [])])
         self.sections = self._meta_kind('sections').get('items', [])
         self.cuts = sorted(self._meta_kind('cuts').get('items', []), key=lambda c: c['start'])
+        self._cut_starts = [c['start'] for c in self.cuts]
         self.cache = {}
         self._img_cache = {}
         self._luts = {}
@@ -703,11 +705,7 @@ class Engine:
         """t を映しているカット（最後のカットの後ろは最後のカット）。カットの表が空なら、全体で1つのカット（ラベル ''）"""
         if not self.cuts:
             return {'start': 0.0, 'label': ''}
-        c = self.cuts[0]
-        for x in self.cuts:
-            if t >= x['start']:
-                c = x
-        return c
+        return self.cuts[max(0, bisect_right(self._cut_starts, t) - 1)]
 
     def source_time(self, t):
         """動画とマスクを取り出す時刻（カットインのコマ止めなど、source_time を持つエフェクトが決める）"""
@@ -851,16 +849,24 @@ class Engine:
             # 映像：そのカットの映像クリップのうち、ts を含むもの（いちばん手前）
             c = self._pick_clip(ts, label)
             img = self._timed('video', self._clip_frame, c, ts - c['start'], ctx.cam) if c is not None else np.zeros((self.H, self.W, 3), np.uint8)
+        # uint8 の素材は v7 が実際にかかるまで float32 に広げない。
+        # post はその場で書き換えることがあるので、素材のバッファは渡さない。
         f = img
+        applied_v7 = False
         if t < self.song_end:
-            f = img.astype(np.float32)
             for c in self.effect_clips:
                 mod = self.effect(c['effect'])
                 if getattr(mod, 'STAGE', 'v7') == 'v7' and self.active(c, t, label):
+                    if not applied_v7:
+                        f = img.astype(np.float32)
+                        applied_v7 = True
                     self._tick()
                     f = self._timed(('fx', 'v7', c['effect'], c.get('id')), mod.apply, ctx, f, c)
-            f = np.clip(f, 0, 255).astype(np.uint8)
+        if not applied_v7 and img.dtype == np.uint8:
+            f = img.copy()
         else:
+            if not applied_v7 and t < self.song_end:
+                f = img.astype(np.float32, copy=False)
             f = np.clip(f, 0, 255).astype(np.uint8)
         for c in self.effect_clips:
             mod = self.effect(c['effect'])

@@ -295,6 +295,18 @@ def run_checks(work, voicevox_url):
 
             reset()
             # ---- (a) ボタンと API ----
+            if not ONLY or 'subs-from-lines' in ONLY:
+                check(ev("""() => {
+                    const a = {from_tts:'a', text:'manual', from_tts_text:'old', style:{size:22}};
+                    const b = {from_tts:'a', text:'duplicate', from_tts_text:'duplicate'};
+                    const tl = {tracks:[{kind:'subtitle', clips:[a]}, {kind:'subtitle', clips:[b]}]};
+                    const lines = ['a','new','new'].map((id,i) => ({id, start:i, dur:1, text:'line'+i}));
+                    const r = MITTLER_OPS.subsFromLines(tl, lines, {uid:() => 'sub'});
+                    const added = tl.tracks[0].clips[1];
+                    return r.kept === 1 && r.upd === 2 && r.made === 1 && a.text === 'manual'
+                        && a.from_tts_text === 'line0' && b.text === 'duplicate' && added.text === 'line2'
+                        && added.style.size === 22 && added.style !== a.style;
+                }"""), '字幕：手直しと書式を保ち、複数段の先頭と同じ操作で足した行を更新する')
             same('subs-from-lines', lambda: (pg.click('#assetTabs [data-tab=lines]'), pg.click('.ttsAllBtn[data-mode=subs]')), ['subs-from-lines'])
             same('tts-take', lambda: (sel('tts_3'), pg.wait_for_selector('#sel .take[data-take=t2] input'), pg.click('#sel .take[data-take=t2] input')), ['tts-take', 'tts_3', 't2'])
             # セリフの声：ボタンで作った tts_1_t1.wav が残っているので、API のほうは次の名前（t2）になる。テイクの名前だけ読みかえる

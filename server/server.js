@@ -1178,7 +1178,7 @@ function start(opts) {
     },
     'cut-align': (tl, a, E) => {
       const K = OPS.cuts(tl, E), m = K.cutsMeta(); if (!m) return { abort: true, error: $t('cm.alignNone') };
-      const items = (a.labels && a.labels.length) ? a.labels.map(l => cutItem(K, l)) : m.items.filter(x => K.mismatch(x));
+      const items = (a.labels && a.labels.length) ? a.labels.map(l => cutItem(K, l)) : m.items;
       const pa = K.planAlign(items); if (pa.err) return { abort: true, error: $t('cm.alignFail', { label: pa.label, err: pa.err }) };
       if (!pa.todo.length) return { abort: true, error: $t('cm.alignNone') };
       K.applyAlign(pa.todo);
