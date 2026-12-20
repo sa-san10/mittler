@@ -512,7 +512,7 @@ def serve(timeline, port, idle=1800, hwaccel=None, ahead=None):
                 srv.shutdown()
                 return
     threading.Thread(target=watchdog, daemon=True).start()
-    print(f'serving {timeline} on 127.0.0.1:{port}', flush=True)
+    print(f'serving {timeline} on 127.0.0.1:{srv.server_port}', flush=True)
     try:
         srv.serve_forever()
     finally:

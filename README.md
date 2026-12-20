@@ -25,7 +25,7 @@ Mittler does not run in folders that VS Code has not trusted (Restricted Mode). 
 ## Key Features
 
 - **AI collaboration inside VS Code**: Open any `*.cut.json` file to launch the editor. Keep your agent open next to it to review, scrub, and request edits together.
-- **Timeline and code as the single source of truth**: Only `*.cut.json` and `effects/*.py` are tracked in Git. Media (`assets/`), renders (`output/`), and work files (`work/`) stay out of Git.
+- **Timeline and code as the single source of truth**: Track `*.cut.json`, optional `*.setlist.json` files and `effects/*.py` in Git. Media (`assets/`), renders (`output/`), and work files (`work/`) stay out of Git.
 - **Deterministic, time-based Python rendering**: The rendering engine (`pyengine/mittler`) computes each frame solely from time `t`, enabling instant seeking to any frame and ensuring every paused frame matches the final export.
 - **Live sync between editor and agent**: The selected clip, playhead time, and current frame are shared automatically with the agent, and any changes the agent writes to timeline or effect files reload immediately in the editor.
 
@@ -115,6 +115,14 @@ To inspect the raw JSON text, run **Mittler: Open as JSON**.
 - **Updating the development version**: After pulling updates, run **Developer: Reload Window** in VS Code (re-run `python tools\install_vscode.py` only when `package.json` has changed).
 - See [docs/インストールガイド.md](docs/インストールガイド.md), section 2 for switching between the VSIX release and the development version.
 
+### Editing and exporting multiple scenes
+
+Double-click each `*.cut.json` in VS Code to keep separate tabs open. Assign a different timeline to each agent. Run `python .mittler/api.py talk.cut.json state` from the project folder to check the assigned scene. Assets and effects are shared.
+
+Save `{"items":[{"cut":"jingle.cut.json"},{"cut":"talk.cut.json"},{"cut":"jingle.cut.json"}]}` as `program.setlist.json` beside the timelines. Use the same frame size, frame rate and color settings. Save all scenes, click **Export setlist** next to **Export** (the film icon on narrow screens), select the setlist and click **Export**. FFmpeg joins scenes in order. Repeated scenes render once per export.
+
+From the command line, run `python .mittler/engine.py setlist program.setlist.json --check` to validate the list, then omit `--check` to export `output/program.mp4`. See the [setlist guide (Japanese)](docs/セットリスト.md).
+
 ### Running Without VS Code (Browser / Testing)
 
 ```powershell
@@ -130,6 +138,8 @@ The first line of output prints the editor URL with its session token.
 - **Smoke tests**: Follow the [development rules](docs/AI/本体開発.md) and [test guide](docs/AI/テスト.md) to choose checks for your changes. `tools/smoke_editor.py` creates disposable projects for browser tests.
 
 ## Environment & Rendering Settings
+
+Choose **Settings → This project → Update AI instructions** to refresh the standard sections of `AGENTS.md` and `CLAUDE.md` and the local AI guide from the installed version. Keep project notes after `<!-- mittler:end -->`. Changed files are backed up before replacement.
 
 Rendering runs on the PC where the VS Code extension is active. Keep the project folder (`*.cut.json`, `effects/`, `assets/`) on that PC; exports are written to its `output/` folder.
 
@@ -166,7 +176,7 @@ Rendering runs on the PC where the VS Code extension is active. Keep the project
 | Installation, settings, and safety | [docs/インストールガイド.md](docs/インストールガイド.md) (setup scripts live in `setup/`) |
 | Timeline format and writing effects | [docs/タイムライン形式.md](docs/タイムライン形式.md) / [docs/エフェクトの書き方.md](docs/エフェクトの書き方.md) |
 | Code layout and architecture | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Generation integration contracts | [docs/H3受け渡し契約.md](docs/H3受け渡し契約.md) (video) / [docs/Suno受け渡し契約.md](docs/Suno受け渡し契約.md) (music) |
+| Generation integration contracts | [docs/動画生成の受け渡し契約.md](docs/動画生成の受け渡し契約.md) (video) / [docs/Suno受け渡し契約.md](docs/Suno受け渡し契約.md) (music) |
 | Video production techniques | [docs/技術集/](docs/技術集/README.md) (person masks, beats, lyric timing, beat sync, lip sync, text motion, etc.) |
 
 ## Repository Structure
@@ -179,7 +189,7 @@ Rendering runs on the PC where the VS Code extension is active. Keep the project
 | `editor/` | Editor frontend (vanilla HTML / JS; per-file roles in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)) |
 | `pyengine/mittler/` | Python rendering engine (frame rendering, render server, export, audio, subtitles, loudness normalization, beat sync, analysis, master export) |
 | `effects_lib/` | Reusable effect library: `common/` (subtitles, overlays, fades, and color, which are copied into new projects; also the 3D effects), `false_maria/` (6 code-only effects requiring no images), and `beatfx/` (beat-reactive effects). Exposed folders are configured in `library.json` |
-| `tools/` | Helper tools: `mittler.cmd` (runs via VS Code's Node), `new_project.js`, `install_vscode.py`, `mittler_api.py` (agent-triggered generation/analysis), `mittler_state.py` (hook), `jobs.py` (generation job runner), generation adapters (`h3_jobs.py` / `codex_jobs.py` / `openai_image_jobs.py` / `gemini_image_jobs.py`; mapped in `engines.json`), and `smoke_*.py` (smoke tests) |
+| `tools/` | Helper tools: `mittler.cmd` (runs via VS Code's Node), `new_project.js`, `install_vscode.py`, `mittler_api.py` (agent-triggered generation/analysis), `mittler_state.py` (hook), `jobs.py` (generation job runner), generation adapters (`codex_jobs.py` / `openai_image_jobs.py` / `gemini_image_jobs.py` and others; mapped in `engines.json`), and `smoke_*.py` (smoke tests) |
 | `setup/` | Setup checker (`mittler_setup.py`), Python package lists, API key checker, and Claude Code skill installer |
 | `templates/` / `skills/` | New project templates / Claude Code skill for creating new projects |
 | `docs/` | Guides and specifications listed under Documentation above |

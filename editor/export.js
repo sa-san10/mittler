@@ -25,12 +25,19 @@
   const btn = document.createElement('button');
   btn.id = 'exportBtn'; btn.hidden = true;
   $('status').before(btn);
+  const sbtn = document.createElement('button');
+  sbtn.id = 'setlistBtn'; sbtn.className = 'ib'; sbtn.hidden = true;
+  $('status').before(sbtn);
   // 🏆 マスター書き出し：60fps・高画質の最終版（同じ書き出しの枠＝/api/export の {master: true} で動く）
   const mbtn = document.createElement('button');
   const MASTER_LABEL = () => MITTLER_ICO('trophy', X('master'));  // アイコン＋名前（名前は幅が狭いとたたむ。ui.js）
   mbtn.id = 'masterBtn'; mbtn.className = 'ib'; mbtn.hidden = true;
   $('status').before(mbtn);
-  function btnTitles() { btn.title = where ? X('btnTipWhere', { where: W_() }) : X('btnTip'); mbtn.title = X('masterTip'); }
+  function btnTitles() {
+    btn.title = where ? X('btnTipWhere', { where: W_() }) : X('btnTip');
+    sbtn.title = X('setlistTip'); sbtn.setAttribute('aria-label', X('setlist'));
+    mbtn.title = X('masterTip');
+  }
   // マスターの段階（サーバーの phase）→ 画面の言葉。STEPS は進み具合の画面の段の並び
   const STEPS = ['check', 'upscale', 'interp', 'render', 'encode'];
   const BAR = ['check', 'upscale', 'interp', 'encode'];
@@ -87,6 +94,56 @@
 
   // ふつうの書き出し
   let lastView = '';  // 進み具合の窓に最後に描いた HTML（progressView）
+  async function setlistForm() {
+    lastView = '';
+    const header = head(X('setlist'));
+    panel.innerHTML = header + '<div class="xbody">' + stateText('preparing') + '</div>';
+    const loading = panel.lastElementChild;
+    let lists;
+    try {
+      const res = await api('/api/setlists', { cache: 'no-store' });
+      lists = await res.json();
+      if (!res.ok) throw new Error(lists.error || res.status);
+    } catch (e) {
+      loading.textContent = X('stStartFail', { err: e.message }); return;
+    }
+    if (!loading.isConnected) return;
+    if (!lists.length) { loading.textContent = X('setlistEmpty'); return; }
+    const selected = lists.find(s => s.file === job.setlist) || lists[0];
+    const options = lists.map(s => `<option value="${esc(s.file)}"${s === selected ? ' selected' : ''}>${esc(s.file)}</option>`).join('');
+    panel.innerHTML = header + `<div class="xbody">
+      ${line(X('program'), `<select id="xSetlist" aria-label="${esc(X('program'))}">${options}</select>`)}
+      ${nameLine(selected.name)}
+      ${revealLine()}
+      <div class="xmut">${X('setlistNote')}</div>
+      ${adv(line(X('jobs'), `<input type="number" id="xJobs" min="1" max="32" value="${defaultJobs}">`, { tip: X('jobs.tip', { where: W_() }) }))}
+      <div id="xProgramError" class="xmsg bad" role="alert" hidden></div>
+    </div>` + foot('sstart', X('start'));
+    $('xSetlist').onchange = () => {
+      $('xName').value = lists[$('xSetlist').selectedIndex].name;
+      $('xProgramError').hidden = true;
+    };
+    wireCommon();
+  }
+  async function startSetlist(el) {
+    const body = { setlist: $('xSetlist').value, name: $('xName').value.trim().replace(/\.mp4$/i, ''), jobs: +$('xJobs').value || 1 };
+    const error = $('xProgramError');
+    el.disabled = true;
+    try {
+      if (S.saveTimer || S.saving) {
+        setStatus($L('ex.stWaitSave'), 'busy');
+        while (S.saveTimer || S.saving) await new Promise(r => setTimeout(r, 200));
+      }
+      if (!el.isConnected || panel.hidden) return;
+      const res = await api('/api/export', { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
+      if (!res.ok) throw new Error((await res.json()).error || res.status);
+      job = { state: 'preparing', setlist: body.setlist, name: body.name + '.mp4' };
+      delete panel.dataset.form; render(); barText(); poll();
+    } catch (e) {
+      el.disabled = false; error.hidden = false;
+      error.textContent = X('stStartFail', { err: e.message });
+    }
+  }
   function form() {
     lastView = '';  // 設定の窓を出したら、次の進み具合は必ず描き直す（progressView は中身が同じなら描き直さない）
     const W = S.tl.width || 1920, H = S.tl.height || 1080, f = fps();
@@ -221,13 +278,15 @@
   function progressView() {
     const j = job, busy = BUSY.includes(j.state), pct = j.total ? Math.min(100, 100 * j.done / j.total) : 0;
     const kind = j.master ? jobKind(j) : '', mf = (j.cfg && j.cfg.fps) || 60;
-    let h = head(j.master ? X('masterTitle') : X('title'), busy ? X('closeBusy') : X('close')) + '<div class="xbody">';
+    let h = head(j.setlist ? X('setlist') : j.master ? X('masterTitle') : X('title'), busy ? X('closeBusy') : X('close')) + '<div class="xbody">';
     h += `<div class="xfile" title="${esc(j.name || '')}">${esc(j.name || '')}</div>`;
     // 何を・どこを（技術的なこと＝キャンバスの倍率・同時処理数・アップスケールの記録はツールチップに）
     let info = '', itip = '';
     if (j.master) {
       info = [fmt(j.from || 0) + $t('sep.range') + fmt(j.to || 0), j.cfg ? X('resSize', { size: j.cfg.size, fps: mf }) : '', qname(kind), j.fresh ? X('info.fresh') : ''].filter(Boolean).join(LS());
       itip = j.cfg ? X('info.mtip', { scale: j.cfg.scale, fps: j.cfg.fps, size: j.cfg.size, up: j.cfg.upscale || '', jobs: j.jobs || X('auto'), where: whereText(j.where || where) }) : '';
+    } else if (j.setlist) {
+      info = j.setlist;
     } else if (j.state !== 'idle') {
       info = [fmt(j.from || 0) + $t('sep.range') + fmt(j.to || 0), j.step > 1 || (j.scale && j.scale < 1) ? X('info.draft', { fps: fpsTxt(fps() / (j.step || 1)) }) + (j.scale < 1 ? X('info.scale', { n: Math.round(1 / j.scale) }) : '') : ''].filter(Boolean).join(LS());
       itip = X('info.tip', { jobs: j.jobs || '', where: whereText(j.where || where) });
@@ -238,6 +297,13 @@
       const pre = j.master && ['check', 'upscale', 'interp'].includes(ph);
       let title = stateText(j.state), sub = '', p = null;
       if (j.state === 'cancelling') p = null;  // 中止の途中：見出しだけ
+      else if (j.setlist) {
+        title = j.state === 'muxing' ? X('joining') : !j.scene ? stateText('preparing') : X('scene', { i: j.scene, n: j.scenes });
+        if (j.state === 'rendering' && j.scene) {
+          sub = j.sceneName + (j.total ? LS() + X('frames', { d: j.done, t: j.total }) : '');
+          p = j.total ? pct : null;
+        }
+      }
       else if (j.phase === 'blender' && j.state === 'rendering') {  // Blender の 3D：区間に分ける前にまとめて描く段（PHASE blender）
         title = X('ph.blender'); sub = X('ph.blender.sub', { d: j.phaseDone || 0, t: j.phaseTotal || 0 });
         p = j.phaseTotal ? Math.min(100, 100 * j.phaseDone / j.phaseTotal) : null;
@@ -266,7 +332,7 @@
       if (j.cached) h += `<div class="xmut">${X('cachedUsed', { n: j.cached, total: j.total || '' })}</div>`;  // 差分書き出し：ためた絵を使ったコマ（fcache）
       if (r.proxy) h += `<div class="xmut">${X('proxyFile', { p: esc(r.proxy) })}${S.tl.preview && S.tl.preview.proxy === r.proxy ? X('proxyInUse') : ''}</div>`;
       if (j.proxyError) h += `<details class="xdet"><summary class="warn">${X('proxyErr')}</summary><pre class="xerr">${esc(j.proxyError)}</pre></details>`;
-      if (j.warning) h += `<details class="xdet"><summary class="warn">${X('doneWarn')}</summary>${warnHTML(j.warningKey ? $t(j.warningKey) : j.warning, j.master)}</details>`;
+      if (j.warning || j.warningKey) h += `<details class="xdet"><summary class="warn">${X('doneWarn')}</summary>${warnHTML(j.warningKey ? $t(j.warningKey) : j.warning, j.master)}</details>`;
       if (info) h += `<div class="xmut xinfo"${tip(itip)}>${esc(info)}</div>`;
     } else if (j.state === 'error') {
       h += j.master ? stopHTML(j) : `<div class="xmsg bad"><b>${X('failed')}</b></div><details class="xdet"><summary>${X('errDetail')}</summary><pre class="xerr">${esc(j.error || '')}</pre></details>`;
@@ -289,8 +355,16 @@
     const fallback = () => { const sel = getSelection(), rg = document.createRange(); rg.selectNodeContents(pre); sel.removeAllRanges(); sel.addRange(rg); try { if (document.execCommand('copy')) done(); } catch (e) { } };
     try { navigator.clipboard.writeText(pre.textContent).then(done, fallback); } catch (e) { fallback(); }
   }
-  function render() { if (panel.dataset.form === 'master') return masterForm(); else if (panel.dataset.form) form(); else progressView(); }
+  function render() {
+    if (panel.dataset.form === 'setlist') return setlistForm();
+    if (panel.dataset.form === 'master') return masterForm();
+    if (panel.dataset.form) form(); else progressView();
+  }
   function barText() {
+    const program = !!job.setlist && BUSY.includes(job.state);
+    sbtn.classList.toggle('busy', program);
+    sbtn.innerHTML = MITTLER_ICO('film', X('setlist'), false, program ? (job.state === 'rendering' && job.scene ? job.scene + '/' + job.scenes : '…') : '');
+    if (program) return;
     if (BUSY.includes(job.state)) {
       const pct = job.total ? Math.round(100 * job.done / job.total) : 0;
       const b = job.master ? mbtn : btn, label = job.master ? '{icon:trophy}' : X('btn'), ph = job.state === 'muxing' ? 'encode' : job.phase;  // {icon:…} は ui.js がアイコンに
@@ -318,7 +392,7 @@
       barText();
       if (!panel.hidden && !panel.dataset.form) render();
       if (BUSY.includes(prev) && ['done', 'error', 'cancelled'].includes(job.state)) {  // この画面で見ていた書き出しが終わった
-        const what = $L(job.master ? 'ex.whatMaster' : 'ex.whatExport');
+        const what = $L(job.setlist ? 'ex.setlist' : job.master ? 'ex.whatMaster' : 'ex.whatExport');
         if (job.state === 'done') setStatus($L('ex.stDone', { what, path: job.result.path }), 'ok');
         else if (job.state === 'error') setStatus($L('ex.stError', { what }));
         else setStatus($L('ex.stCancelled', { what }), 'ok');
@@ -375,10 +449,11 @@
     const el = e.target.closest('[data-x]');
     if (x === 'close') panel.hidden = true;
     else if (x === 'start') startExport();
+    else if (x === 'sstart') startSetlist(el);
     else if (x === 'mstart') startMaster();
     else if (x === 'mclear') clearCache();
     else if (x === 'cancel') { api('/api/export/cancel', { method: 'POST' }); job.state = 'cancelling'; render(); }
-    else if (x === 'again') { panel.dataset.form = job.master ? 'master' : '1'; render(); }
+    else if (x === 'again') { panel.dataset.form = job.setlist ? 'setlist' : job.master ? 'master' : '1'; render(); }
     else if (x === 'reveal') reveal(el.dataset.path || 'output');
     else if (x === 'copyerr') copyErr(el);
     else if (x === 'now0') $('xFrom').value = fmt(S.t);  // 再生位置の表示（下の時刻）とまったく同じ 分:秒。コマには書き出すときにそろえる（rangeOf）
@@ -389,9 +464,16 @@
     if (e.key === 'Escape') panel.hidden = true;
   });
   btn.onclick = () => {
-    if (!panel.hidden) { panel.hidden = true; return; }
+    if (!panel.hidden && (panel.dataset.form === '1' || (!panel.dataset.form && !job.master && !job.setlist))) { panel.hidden = true; return; }
     panel.hidden = false;
     if (BUSY.includes(job.state)) { delete panel.dataset.form; progressView(); } else { panel.dataset.form = '1'; form(); }
+  };
+  sbtn.onclick = () => {
+    if (!panel.hidden && (panel.dataset.form === 'setlist' || (!panel.dataset.form && job.setlist))) { panel.hidden = true; return; }
+    panel.hidden = false;
+    if (BUSY.includes(job.state)) delete panel.dataset.form;
+    else panel.dataset.form = 'setlist';
+    render();
   };
   mbtn.onclick = () => {  // 🏆：マスター書き出しの設定（書き出しの途中ならその進み具合）
     if (!panel.hidden && (panel.dataset.form === 'master' || (!panel.dataset.form && job.master))) { panel.hidden = true; return; }
@@ -420,7 +502,7 @@
   // 読み込まれたらボタンを出し、途中の書き出しがあれば続きを見る
   const wait = setInterval(() => {
     if (!S.tl) return; clearInterval(wait);
-    btn.hidden = false; mbtn.hidden = false; poll();
+    btn.hidden = sbtn.hidden = mbtn.hidden = false; poll();
   }, 200);
   // 外（tools/mittler_api.py の export・master）で書き出しを始めた：サーバーの知らせ 'export' で見に行く（進み具合が上のバーに出る。終わったら結果の窓）
   const prevChange = window.MITTLER_ON_CHANGE;

@@ -67,7 +67,7 @@ def enabled(eng, draft_ok=False):
 
 
 def folder(eng):
-    return cache_root(eng.dir) / 'cache' / 'frames'  # ふつうは作品の work/。PC の設定 mittler.cache.dir があればその下（names.py）
+    return cache_root(eng.dir) / eng.scope / 'cache' / 'frames'  # ふつうは作品の work/。PC の設定 mittler.cache.dir があればその下（names.py）
 
 
 def _stat(p, memo=None):

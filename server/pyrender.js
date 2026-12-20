@@ -16,7 +16,6 @@ const I18N = require('./i18n');
 const KE = I18N.keyedError, L = I18N.L;
 
 const ROOT = path.resolve(__dirname, '..');
-const newPort = () => 47900 + Math.floor(Math.random() * 90);
 // 止まった理由の文：st.error は日本語（ログ・前からの読み手のため）、st.err は鍵つきの例外（サーバーが /api/status で今の言葉に直して返す）
 
 // タイムラインに書かれた python（render.python・settings.analysis_python）を子プロセスとして起動する前の確かめ（決まりは docs/インストールガイド.md「タイムラインに書かれた python」）。
@@ -40,7 +39,7 @@ function start(opts) {
   const { project, timelineName, render = {}, log = () => { } } = opts;
   const hint = opts.local || {};
   let local = null;  // 描く python が決まったら { python, ffmpegDir }
-  const st = { ready: false, error: '', note: '', proc: null, port: newPort(), dead: false, launches: 0 };
+  const st = { ready: false, error: '', note: '', proc: null, port: 0, dead: false, launches: 0 };
 
   // ffmpeg・ffprobe（1コマ目の絵・長さ・再生用の動画。手元のサーバーも使う）
   function usePath(l) {
@@ -97,13 +96,25 @@ function start(opts) {
 
   function launch() {
     if (st.closing) return;  // 止められたあと：起動しない（起動すると取り残される）
-    const port = st.port; st.launches++; st.dead = false; st.error = ''; st.err = null;
-    const p = spawnLocal(port);
+    st.port = 0; st.launches++; st.dead = false; st.error = ''; st.err = null;
+    const p = spawnLocal();
     st.proc = p;
     let served = false;
     let buf = '';
-    const onData = d => { buf += d; if (/serving /.test(buf) && st.proc === p) { st.ready = true; served = true; st.fails = 0; } if (buf.length > 4000) buf = buf.slice(-2000); };
-    p.stdout.on('data', onData); p.stderr.on('data', d => { onData(d); log('[engine] ' + String(d).trim()); });
+    // タブ間でポートを取り合わないよう OS に割り当てさせ、bind 後の実ポートを読む。
+    let stdout = '';
+    p.stdout.on('data', d => {
+      if (served || st.proc !== p) return;
+      stdout += d;
+      const match = /^serving .* on 127\.0\.0\.1:(\d+)\r?\n/m.exec(stdout);
+      if (match) {
+        st.port = Number(match[1]);
+        st.ready = served = true;
+        st.fails = 0;
+      }
+      stdout = stdout.slice(-4096);
+    });
+    p.stderr.on('data', d => { buf = (buf + d).slice(-4000); log('[engine] ' + String(d).trim()); });
     // 起動できなかった（python のファイルが無いなど）：exit は来ないので、ここで「動いていない」にする。前は st.proc が残り、1 コマ頼むたびに 90 秒待ってからエラーになった
     p.on('error', e => {
       if (st.proc === p) { st.proc = null; st.ready = false; st.dead = true; failed(); }
@@ -112,10 +123,6 @@ function start(opts) {
     p.on('exit', code => {
       if (st.proc !== p) return;
       st.ready = false; st.proc = null;
-      // ポートが使われていた（ほかの描画サーバーなど）：別のポートですぐ起動し直す（serve.py はほかのサーバーと同じポートに入らない）
-      if (!served && !st.closing && /10048|10013|Address already in use|only one usage/i.test(buf) && st.launches < 8) {
-        log(`ポート ${st.port} が使われていたので、別のポートで起動し直します`); st.port = newPort(); launch(); return;
-      }
       if (!st.closing) {
         st.dead = true;
         if (!served) failed();  // 1 コマも描けないまま止まった：続けて起動し直さない（間隔をあける）
@@ -134,10 +141,10 @@ function start(opts) {
   // 聞き手は 1 つだけ（前は起動のたびに足していた）。close() で外す
   const onExit = () => { const p = st.proc; if (p && p.exitCode === null) try { p.kill(); } catch (e) { } };
   process.once('exit', onExit);
-  function spawnLocal(port) {
-    const env = Object.assign({}, process.env, { PYTHONUNBUFFERED: '1' });
+  function spawnLocal() {
+    const env = Object.assign({}, process.env, opts.cacheEnv, { PYTHONUNBUFFERED: '1' });
     if (local.ffmpegDir) env.PATH = local.ffmpegDir + path.delimiter + env.PATH;
-    return spawn(local.python || 'python', ['-X', 'utf8', '-B', '-m', 'mittler', 'serve', path.join(project, timelineName), '--port', String(port)],
+    return spawn(local.python || 'python', ['-X', 'utf8', '-B', '-m', 'mittler', 'serve', path.join(project, timelineName), '--port', '0'],
       { cwd: path.join(ROOT, 'pyengine'), env, windowsHide: true });
   }
 
@@ -169,7 +176,7 @@ function start(opts) {
       st.relaunching = (async () => {
         log('描画サーバーを起動し直します');
         try { await ensure(); } catch (e) { failed(); setErr(e); return; }
-        if (!st.proc && !st.closing) { st.port = newPort(); launch(); }
+        if (!st.proc && !st.closing) launch();
       })().finally(() => { st.relaunching = null; });
     }
     return st.relaunching;

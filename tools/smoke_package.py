@@ -168,7 +168,7 @@ def part_build(work, given):
     exts = {Path(n).suffix.lower() for n in names if Path(n).suffix and n.startswith('extension/')}
     check(all(f'Extension="{x}"' in types for x in exts), f'[Content_Types].xml に入れたファイルの拡張子が全部ある（{len(exts)} 種類）')
     must = ['extension/extension.js', 'extension/extension_setup.js', 'extension/server/server.js', 'extension/server/project_env.js', 'extension/editor/index.html',
-            'extension/pyengine/mittler/__main__.py', 'extension/pyengine/ccpy/__init__.py', 'extension/effects_lib/common/subtitle.py', 'extension/tools/new_project.js',
+            'extension/pyengine/mittler/__main__.py', 'extension/pyengine/mittler/setlist.py', 'extension/docs/セットリスト.md', 'extension/pyengine/ccpy/__init__.py', 'extension/effects_lib/common/subtitle.py', 'extension/tools/new_project.js',
             'extension/tools/mittler_state.py', 'extension/tools/mittler_api.py', 'extension/tools/cc_state.py', 'extension/templates/project/AGENTS.md', 'extension/templates/state/hook.py',
             'extension/docs/スターターガイド（AI用）.md', 'extension/setup/mittler_setup.py', 'extension/setup/requirements-engine.txt', 'extension/skills/mittler-new-project/SKILL.md',
             'extension/package.nls.json', 'extension/package.nls.ja.json', 'extension/README.md', 'extension/README.ja.md',
@@ -380,6 +380,21 @@ def part_old(ext, work):
     check(st.get('ready') is True and (d / '.claude-cut' / 'env.json').is_file() and (d / '.claude-cut' / 'hook.py').is_file() and not (d / '.mittler').exists(),
           '前からの作品（.claude-cut/）を開く：.claude-cut/ に env.json・中継を書き、.mittler/ を作らない')
     check(before == after, f'前からの作品のファイル（CLAUDE.md・settings.json・タイムラインほか {len(before)} 個）を書きかえない')
+    srv = Server(ext, tl, work / 'server_upgrade.log')
+    try:
+        srv.ready()
+        original = (d / 'CLAUDE.md').read_bytes()
+        result = srv.json('/api/project/instructions', {})
+        text = (d / 'CLAUDE.md').read_text(encoding='utf-8')
+        check(result.get('ok') and result['version'] == json.loads((ext / 'package.json').read_text(encoding='utf-8'))['version']
+              and '前からの作品' in text and '../../' not in text and text.count('@.claude-cut/guide.md') == 1
+              and (d / result['backup'] / 'CLAUDE.md').read_bytes() == original
+              and '.claude-cut/api.py' in (d / 'AGENTS.md').read_text(encoding='utf-8'), 'VSIX の指示書へ更新・旧状態フォルダを維持')
+        check(srv.json('/api/project/instructions', {})['updated'] == [] and not (d / '.mittler').exists()
+              and all(sha(d / n) == h for n, h in before.items() if n not in ('CLAUDE.md', 'AGENTS.md')),
+              '指示書の再更新では変更なし・フックやタイムラインを保護')
+    finally:
+        srv.quit()
 
 
 def part_extension(ext, work):

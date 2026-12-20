@@ -175,6 +175,14 @@
 
   // ---------- 動画化予定（🎬 のテイクを選ぶ・採用） ----------
   const blankFrame = () => ({ src: null, prompt: '', takes: [], activeTake: null });
+  // AI の動画化依頼だけを止める。絵の候補やプロンプトだけの欄は数えない。
+  const bothPlanFrames = c => [c?.start_frame?.src, c?.end_frame?.src].every(src => typeof src === 'string' && src.trim());
+  function planErrors(tl, t) {
+    return (tl.tracks || []).filter(tr => tr.kind === 'plan').flatMap(tr =>
+      (tr.clips || []).filter(bothPlanFrames).map(c => ({
+        code: 'plan_both_frames', clip: c.id, error: t('pl.bothFrames', { id: c.id }),
+      })));
+  }
   // 組み込みジョブと外部コネクタで同じテイク追加・選択を使う。生成先への接続情報は渡さない。
   function planAddTake(c, which, take, videoEngine) {
     const field = c[which] ||= which === 'video' ? { prompt: '', engine: videoEngine, takes: [] } : blankFrame();
@@ -727,7 +735,7 @@
 
   const api = { fmt, r6, isPts, findClip, allClips, onFrame, snapT, rT, durTo, normalizeTimes, contentEnd, finish,
     GEMINI_MODELS, ttsEffective, ttsEngine, ttsRequest, ttsTempo, ttsAddTake, ttsApplyTempo, ttsSelectTake, ttsOverlaps, ttsLines, cleanLine, silentOnly, subLines, subsFromLines,
-    blankFrame, planAddTake, planFrameTake, planVideoTake, adoptDur, latestTake, pendingAdopt, adopt,
+    blankFrame, bothPlanFrames, planErrors, planAddTake, planFrameTake, planVideoTake, adoptDur, latestTake, pendingAdopt, adopt,
     audioTrackFor, audioClipFor, vaSrc, vaWhy, vaPlace, placeVideo,
     songBeats, clipBeats, AUTO_DEF, AUTO_FIELDS, ADV_KEYS, advOf, warpAutoOpts, warpAutoQuery, warpAutoApply,
     exportName, masterUpscale, applyProxy, placeStems, cuts, clipWin, clipEdit, changedClips };

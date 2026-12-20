@@ -1,11 +1,13 @@
 """Claude Code（編集画面の外）から、開いている編集画面のサーバーに頼む。Python の標準だけ。
 （前の名前 tools/cc_api.py でも同じものが動く：今までの作品の CLAUDE.md・手順のための受け口）
 作品のフォルダからは中継 `python .mittler/api.py . <コマンド>`（引数は同じ）。どのコマンドも --json で結果を JSON（1 行）で出す。終わりの番号は 0＝できた・1＝できなかった。
-2026-11-15：人が編集画面で押していた操作を、Suno の採用と H3 の生成のほかは全部ここから頼めるようにした。
+2026-11-15：人が編集画面で押していた操作を、Suno の採用と 動画生成先での承認のほかは全部ここから頼めるようにした。
 タイムラインを書きかえるものは、ボタンと同じ計算（editor/ops.js）をサーバーがして、ファイルを書く。
 開いている編集画面は「外の直し」として読み直す（Ctrl+Z で戻せる。オートなら直した所へ再生位置が飛ぶ）。一覧と例は docs/スターターガイド（AI用）.md の 7.53。
 
 ■ 状態
+  複数の .cut.json があるときは作品フォルダの代わりにファイルを指定（python .mittler/api.py talk.cut.json status）。
+  state                                   指定した編集画面の状態と保存先（閉じていても参照可）
   status                                  サーバーが動いているか・ジョブ係・ジョブの数
   jobs                                    生成のジョブの一覧
   connectors                              名前で頼めるカスタムコネクタの一覧
@@ -17,7 +19,8 @@
                                           開始・終了の絵を生成（エンジンは絵の欄の engine → 設定 mittler.image.engine → Codex。
                                           openai＝OpenAI の Image API：モデルは絵の欄の model → 設定 → gpt-image-2.5-sunburst。
                                           nanobanana＝Nano Banana（Gemini）：モデルは → gemini-3-pro-image、--quality に解像度 1K・2K・4K（既定 2K）。--engine などはこの 1 回だけ）
-  video <予定>… | --all [--dry] [--draft [--steps 10]]   動画化（H3 は Colab の許可ボタンを人が押す。pi-H3 は押すもの無し）
+  video <予定>… | --all [--dry] [--draft [--steps 10]]   動画化（各予定のモデルを確認。生成先で必要な承認は人が行う）
+                                          開始と終了の画像が両方あれば送信前に停止。docs/AI/動画化.md を読み直し、使う側を確認する。
   gen-image <出力> (--prompt 文 | --prompt-file F) [--ref 絵]… [--engine E] [--size WxH] [--background transparent] [--model M] [--quality Q]
                                           素材の絵を 1 枚作る（動画化予定に限らない：グレイン・テクスチャ・一部だけ動かす絵・エフェクトの中の絵・モックなど）。
                                           出力は作品からの相対（assets/images/gen/… か work/mock/…。上書きしない）。エンジンは --engine → 作品の settings.image_engine
@@ -87,7 +90,7 @@
 決まり：
 - 編集画面（その作品の *.cut.json を VS Code で開いたもの）が開いていること。サーバーは起動すると作品の状態フォルダ（.mittler/。今までの作品は .claude-cut/）の server.json（ポート・トークン）を書く。
   無い・古い（つながらない）なら「編集画面を開いて（開いていればウィンドウの再読み込み）」と出る。
-- 生成（Codex・H3・pi-H3・Gemini TTS）・外に送ることは、API で頼めても、先にユーザーに一言（AI の決まりは変わらない）。作業のたびのコミット（プッシュはしない。AI 用ガイドの 4.5）も今までどおり。
+- 生成（Codex・動画・Gemini TTS）・外に送ることは、API で頼めても、先にユーザーに一言（AI の決まりは変わらない）。作業のたびのコミット（プッシュはしない。AI 用ガイドの 4.5）も今までどおり。
 - 頼む前に、プロンプト・文などはタイムラインのファイルに書いておく（サーバーはタイムラインのクリップを使う）。work/jobs/ を手で書かない。
 """
 import argparse
@@ -103,7 +106,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # Mittler の置き場（配布版は拡張のフォルダ）に __pycache__ を書かない
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'pyengine'))
-from mittler.names import TOKEN_HEADER, state_dir  # noqa: E402（名前と古い名前の互換の1か所。標準ライブラリだけ）
+from mittler.names import TOKEN_HEADER, state_dir, timeline_state  # noqa: E402（名前と古い名前の互換の1か所。標準ライブラリだけ）
 
 ACTIVE = {'queued', 'running', 'waiting'}
 EXPORT_BUSY = {'preparing', 'rendering', 'muxing', 'proxy', 'cancelling'}
@@ -114,11 +117,14 @@ def die(msg):
 
 
 class Api:
-    def __init__(self, proj):
-        f = state_dir(proj) / 'server.json'  # .mittler/（今までの作品は .claude-cut/）
+    def __init__(self, proj, timeline=None):
+        self.state_dir = timeline_state(timeline) if timeline else state_dir(proj)
+        f = self.state_dir / 'server.json'  # .mittler/（今までの作品は .claude-cut/）
         if not f.exists():
             die(f'編集画面のサーバーが見つからない（{f} が無い）。この作品の *.cut.json を VS Code で開いて（開いていればウィンドウの再読み込み）')
         self.info = json.loads(f.read_text(encoding='utf-8'))
+        if timeline and Path(self.info.get('timeline', '')) != Path(timeline.name):
+            die(f'接続先が {timeline.name} と一致しないため中止。対象のタブを開き直してください')
         self.base = f"http://127.0.0.1:{self.info['port']}"
         self.proj = proj
 
@@ -239,25 +245,15 @@ def parse_val(v):
         return v
 
 
-def project_timeline(proj):
-    """作品のタイムライン（<フォルダ名>.cut.json があればそれ、無ければ *.test.cut.json でないもの 1 つ）"""
-    c = proj / f'{proj.name}.cut.json'
-    if c.is_file():
-        return c
-    fs = sorted(f for f in proj.glob('*.cut.json') if not f.name.endswith('.test.cut.json'))
-    return fs[0] if fs else None
-
-
 CHECK_IMAGE = ('使う前に、この絵を開いて確かめること：人物の配置（人数・位置・大きさ・参照どおりか）・手と指（1 つずつ拡大して本数を数える）・'
                '向き（顔・体・視線・左右・反転）。まちがいがあれば使わずに作り直す（AI 用ガイドの 0）')
 
 
-def gen_image(a, proj):
+def gen_image(a, proj, tlf):
     """素材の絵を 1 枚（部分的な素材・フィルムグレイン用の絵・一部だけ動かす絵・エフェクトの中で使う絵などにも、積極的に使ってよい）。
     エンジンは --engine（この 1 枚だけ）→ 作品の settings.image_engine（ユーザーに最初に聞いて決めた既定）。Codex は作品の Codex の会話（work/codex-session.json）を続ける"""
     if len(a.args) != 1 or not (a.prompt or a.prompt_file):
         die('gen-image <出力（作品からの相対。例 assets/images/gen/grain_01.png）> --prompt 文 | --prompt-file F [--ref 絵]… [--size WxH] [--background transparent]')
-    tlf = project_timeline(proj)
     tl = json.loads(tlf.read_text(encoding='utf-8')) if tlf else {}
     # エンジン：--engine（この 1 枚だけ。どのエンジンも呼べる＝生成と直しでエンジンを使い分ける）→ 作品の settings.image_engine（作品の既定）
     engine = (a.engine or (tl.get('settings') or {}).get('image_engine') or '').strip()
@@ -396,10 +392,27 @@ def main():
     ap.add_argument('--none', action='store_true', help='ui select：選ぶのをやめる')
     ap.add_argument('--seek', action='store_true', help='ui select：そのクリップの真ん中へ再生位置も')
     a = ap.parse_args()
-    proj = Path(a.project).resolve()
+    target = Path(a.project).resolve()
+    if target.is_dir():
+        proj = target
+        cuts = [p for p in proj.glob('*.cut.json') if p.is_file()]
+        if len(cuts) > 1:
+            die('タイムラインが複数あります。作品フォルダの代わりに担当ファイルを指定してください（例：python .mittler/api.py talk.cut.json status）')
+        timeline = cuts[0] if cuts else None
+    elif target.is_file() and target.name.lower().endswith('.cut.json'):
+        proj, timeline = target.parent, target
+    else:
+        die(f'作品フォルダまたは .cut.json がありません：{target}')
+    if a.cmd == 'state':
+        f = (timeline_state(timeline) if timeline else state_dir(proj)) / 'state.json'
+        st = json.loads(f.read_text(encoding='utf-8')) if f.exists() else None
+        if st and timeline and Path(st.get('timeline_file', '')) != timeline:
+            die('保存された状態と担当ファイルが一致しません')
+        print(json.dumps({'state_file': str(f), 'state': st}, ensure_ascii=False, indent=None if a.json else 1))
+        return
     if a.cmd == 'gen-image':  # 編集画面のサーバーを使わない（その場で作って終わる）
-        gen_image(a, proj)
-    api = Api(proj)
+        gen_image(a, proj, timeline)
+    api = Api(proj, timeline)
     cmd, A = a.cmd, a.args
 
     def need(n, usage):
@@ -422,7 +435,7 @@ def main():
     if cmd == 'status':
         st = api.call('/api/status')
         j = api.call('/api/jobs')
-        print(json.dumps({'server': api.base, 'render': st, 'runner': j.get('runner'), 'jobs': len(j.get('jobs', []))}, ensure_ascii=False, indent=1)); return
+        print(json.dumps({'server': api.base, 'timeline': api.info.get('timeline'), 'render': st, 'runner': j.get('runner'), 'jobs': len(j.get('jobs', []))}, ensure_ascii=False, indent=None if a.json else 1)); return
     if cmd == 'music':
         music_list(api, a.pending, a.json); return
     if cmd == 'music-take':
@@ -472,8 +485,8 @@ def main():
             for j in sorted(jobs, key=lambda x: x.get('created', '')):
                 print(j.get('id'), j.get('kind'), j.get('clip'), j.get('which'), j.get('state'), (j.get('result') or {}).get('src', '') or j.get('error', '') or '')
             return
-        tl = api.call('/api/timeline').get('timeline') or {}
-        ps = plans(tl)
+        snapshot = api.call('/api/timeline')
+        ps = plans(snapshot.get('timeline') or {})
         busy = {(j.get('clip'), j.get('which')) for j in jobs if j.get('state') in ACTIVE}
         if cmd == 'image':
             if len(A) != 2 or A[1] not in ('start_frame', 'end_frame'):
@@ -492,6 +505,11 @@ def main():
         ids = [cid for cid, c in ps.items() if ((c.get('video') or {}).get('prompt') or '').strip() and not (c.get('video') or {}).get('takes') and (cid, 'video') not in busy] if a.all else A
         if not ids:
             die('動画化するクリップが無い（クリップの id を並べるか --all。--all は、動画のプロンプトがあって、テイクも、動いているジョブも無いもの）')
+        # 全件を先に検査し、後ろの予定でエラーになっても一部だけ送らない。
+        targets = set(ids)
+        issues = [e for e in snapshot.get('plan_errors', []) if e['clip'] in targets and (e['clip'], 'video') not in busy]
+        if issues:
+            out(a, {'ok': False, 'error': '\n'.join(e['error'] for e in issues), 'plan_errors': issues})
         bad = 0
         for cid in ids:
             if cid not in ps:
@@ -500,7 +518,7 @@ def main():
                 print(f'{cid}: もう動画化している（待っている）ので出さない'); continue
             c = ps[cid]
             steps = a.steps or (c.get('video') or {}).get('draft_steps') or 10
-            r = api.call('/api/jobs', {'kind': 'video', 'clip': c, 'which': 'video', 'dry': a.dry, 'draft': a.draft, 'steps': steps}, timeout=120)
+            r = api.call('/api/jobs', {'kind': 'video', 'by': 'api', 'clip': c, 'which': 'video', 'dry': a.dry, 'draft': a.draft, 'steps': steps}, timeout=120)
             if r.get('ok'):
                 print(f"{cid}: 出した {r.get('id')} → {r.get('out')}" + (f"（{' / '.join(r.get('warnings') or [])}）" if r.get('warnings') else ''))
             else:
@@ -603,7 +621,7 @@ def main():
         t = a.at
         if t is None:
             try:
-                t = json.loads((state_dir(proj) / 'state.json').read_text(encoding='utf-8'))['time']['t']
+                t = json.loads((api.state_dir / 'state.json').read_text(encoding='utf-8'))['time']['t']
             except Exception:
                 t = 0
         r = api.call('/api/still', {'t': t}, timeout=600)
@@ -654,7 +672,7 @@ def main():
         out(a, r, f'止めるように頼んだ：{A[0]}' if r.get('ok') else None)
     if cmd == 'plan-resolve':
         need(2, 'plan-resolve <予定> start_frame|end_frame|video')
-        r = api.call('/api/plan/resolve', {'clip': A[0], 'which': A[1]})
+        r = api.call('/api/plan/resolve', {'clip': A[0], 'which': A[1], 'by': 'api'})
         r.setdefault('ok', not r.get('errors'))
         print(json.dumps(r, ensure_ascii=False, indent=None if a.json else 1)); sys.exit(0 if r['ok'] else 1)
 

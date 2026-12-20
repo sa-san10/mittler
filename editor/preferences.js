@@ -15,7 +15,7 @@
   const row = (label, field, hint = '') => `<label class="pf-row"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ''}</span>${field}</label>`;
   const btn = (act, label, glyph = '', cl = '') => `<button type="button" data-act="${act}" class="${cl}">${glyph ? icon(glyph) : ''}${esc(label)}</button>`;
   function message(text = '', bad = false) {
-    const m = panel.querySelector('.pf-message');
+    const m = panel.querySelector('footer .pf-message');
     if (m) { m.textContent = text; m.classList.toggle('bad', bad); }
   }
   async function request(path, data) {
@@ -73,7 +73,11 @@
     };
     return `<p>${esc(S.file)} · ${T('projectHint')}</p>` + engine('image') + engine('video') +
       row(T('upscale'), select('upscale', s.master?.upscale || '', ['', 'anime', 'real', 'none'], k => k ? T('up.' + k) : T('default'))) +
-      row(T('cacheGb'), input('frames_gb', s.cache?.frames_gb, 'type="number" step="any" min="0" placeholder="40"'));
+      row(T('cacheGb'), input('frames_gb', s.cache?.frames_gb, 'type="number" step="any" min="0" placeholder="40"')) +
+      `<h4>${T('instructionsTitle', { version: esc(settings.version) })}</h4>
+       <p>${T('instructionsHint', { state: esc(settings.stateDir) })}</p>
+       ${btn('instructions', T('instructions'), 'refresh-cw')}
+       <div role="status" class="pf-message" id="pfInstructions"></div>`;
   }
   function pc() {
     return `<p>${T(settings.writable ? 'pcHint' : 'standalone')}</p>` +
@@ -201,6 +205,18 @@
       } else if (a === 'stay') { pending = null; footer(); }
       else if (a === 'close') ask(() => panel.close());
       else if (a === 'back') ask(() => render('connections'));
+      else if (a === 'instructions') {
+        const notice = $('pfInstructions');
+        notice.classList.remove('bad');
+        notice.textContent = T('loading');
+        try {
+          const r = await request('project/instructions', {});
+          notice.textContent = r.updated.length ?
+            T('instructionsDone', { files: r.updated.join(', ') }) + (r.backup ? ' ' + T('instructionsBackup', { path: r.backup }) : '') :
+            T('instructionsCurrent', { version: r.version });
+        } catch (e) { notice.classList.add('bad'); notice.textContent = e.message; }
+        notice.scrollIntoView({ block: 'nearest' });
+      }
       else if (a === 'save') await save();
       else if (a === 'add') render('connector', { type: 'web', destination: 'music' });
       else if (a === 'delete') ask(() => save(true), true);

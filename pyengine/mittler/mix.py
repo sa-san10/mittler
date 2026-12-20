@@ -333,8 +333,8 @@ def mix(timeline, out, t0=0.0, t1=None, use_cache=False):
     cwav = cmeta = None
     if use_cache:
         try:
-            from .names import cache_root
-            cdir = cache_root(tlf.parent) / 'cache' / 'audio'
+            from .names import cache_root, timeline_scope
+            cdir = cache_root(tlf.parent) / timeline_scope(tlf) / 'cache' / 'audio'
             ck = _audio_cache_key(tl, root, t0, t1, mixer, pk)
             cwav, cmeta = cdir / f'{ck}.wav', cdir / f'{ck}.json'
             if cwav.is_file() and cmeta.is_file():

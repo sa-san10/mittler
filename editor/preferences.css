@@ -25,6 +25,7 @@
 #prefs footer { border-top:1px solid var(--line); padding:12px 22px; background:var(--raised) }
 #prefs .pf-message { white-space:normal; overflow-wrap:anywhere; font-size:var(--fs-s); color:var(--ok) }
 #prefs .pf-message.bad { color:var(--bad) }
+#pfInstructions:not(:empty) { margin-top:10px; user-select:text; line-height:1.5 }
 #prefs .pf-row { display:grid; grid-template-columns:minmax(116px,36%) minmax(0,1fr); align-items:center; gap:12px; min-height:48px; padding:7px 0; border-bottom:1px solid var(--line) }
 #prefs .pf-row small { display:block; margin:2px 0 0; word-break:break-word; font-size:var(--fs-xs) }
 #prefs .pf-row input:not([type=checkbox]),#prefs .pf-row select,#prefs textarea { width:100%; min-width:0; min-height:30px; padding:5px 8px; font:inherit; box-sizing:border-box }

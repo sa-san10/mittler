@@ -81,7 +81,7 @@ def part_dicts():
     check(not empty, '(a) 辞書：空の文が無い' + (f' {empty[:10]}' if empty else ''))
     jaobj = [k for k, v in ja.items() if isinstance(v, dict)]
     check(not jaobj, '(a) 辞書：日本語は単数・複数を分けない（{one, other} は英語だけ）' + (f' {jaobj[:10]}' if jaobj else ''))
-    jp_in_en = [k for k, v in en.items() if JP.search(json.dumps(v, ensure_ascii=False).replace('日本語', ''))
+    jp_in_en = [k for k, v in en.items() if JP.search(json.dumps(v, ensure_ascii=False).replace('日本語', '').replace('docs/AI/動画化.md', ''))
                 and not any(x in json.dumps(v, ensure_ascii=False) for x in ('インストールガイド', 'Suno受け渡し契約'))]
     check(not jp_in_en, '(a) 辞書：英語の文に日本語が無い（文書のファイル名を除く）' + (f' {jp_in_en[:10]}' if jp_in_en else ''))
 

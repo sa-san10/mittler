@@ -4,14 +4,22 @@
 
 - 使い方：[スターターガイド](スターターガイド.md)
 - ファイル形式の正本：[タイムライン形式](タイムライン形式.md)・[エフェクトの書き方](エフェクトの書き方.md)
-- 生成との受け渡しの正本：[H3受け渡し契約](H3受け渡し契約.md)・[Suno受け渡し契約](Suno受け渡し契約.md)
+- 生成との受け渡しの正本：[動画生成の受け渡し契約](動画生成の受け渡し契約.md)・[Suno受け渡し契約](Suno受け渡し契約.md)
 
 ## ひとことで
 
 - VS Code の拡張は「ローカルサーバーを起動して、その編集画面を iframe で表示する」だけの構成です。本体は **`server/server.js`（Node 標準モジュールのみ）**・**`pyengine/mittler/`（Python の描画エンジン）**・**`editor/`（素の HTML／JS）** で、npm の依存はありません。
-- 正本は作品の **`*.cut.json`** と **`effects/*.py`** です。タイムラインを書き換えるのは編集画面とエージェントだけで、生成・解析・曲はファイルを置くだけです（タイムラインへの組み込みは編集画面が担います）。
+- 正本は作品の **`*.cut.json`** と **`effects/*.py`**、任意の **`*.setlist.json`** です。タイムラインを書き換えるのは編集画面とエージェントだけで、生成・解析・曲はファイルを置くだけです（タイムラインへの組み込みは編集画面が担います）。
 - **すべて拡張が動いている PC 上で動作します**（別の PC で描く場合は、VS Code の Remote-SSH でその PC に接続します）。
 - 絵は**時刻だけで決まります**（どのコマから描いても同じ絵になり、並列分割して書き出しても一致します）。描画時に機械学習は動かさず、マスクや拍はあらかじめ作成したファイルを参照します。
+
+## タイムラインごとの分離
+
+- `extension.js` はファイルごとにサーバーを共有し、最後のビューが閉じた時だけ終了します。操作先は `tools/mittler_api.py` が担当ファイル名と `server.json` を照合して決めます。
+- `server/names.js` と `pyengine/mittler/names.py` が同じ規則で状態・作業・出力の場所を決定します。`primary.json` に従来の場所を使うファイル名を固定します。初回から複数あり旧状態がなければ全件を分けます。分離先は `cuts/<ファイル名のハッシュ>/` です。ファイル名の変更は別のタイムラインとして扱います。
+- 作品共通の環境情報と中継、素材とエフェクト、生成の実行キューは共有です。ジョブの一覧と操作は `timeline` で絞ります。画面の状態、書き込み、受け取り待ち、再生用動画、キャッシュ、停止要求はタイムライン別です。
+- [セットリスト](セットリスト.md) は `pyengine/mittler/setlist.py` が検証し、通常の動画描画を使って各参照を1回だけ実行します。FFmpeg で映像と音声を別々の順序表から読み、完成した MP4 を移動します。
+- `editor/export.js` は `GET /api/setlists` で作品直下の候補を取り、`POST /api/export` に `setlist`・`name`・`jobs` を渡します。進捗と中止は通常書き出しと共通で、停止ファイルは実行ごとに分けます。番組はタブを問わず作品の `output/` に保存します。
 
 ## プロセスの関係
 
@@ -20,7 +28,7 @@ VS Code ── extension.js ──（Webview の iframe）──▶ 編集画面
               │ 起動する                                  │ HTTP（127.0.0.1・起動ごとのトークン）・変更通知（SSE /api/events）
               ▼                                           ▼
         server/server.js ──────────────────────────────────┘      作品のフォルダ
-              ├─ server/pyrender.js ─▶ 描画サーバー  python -m mittler serve（1コマを JPEG で。ポート 47900〜47989）
+              ├─ server/pyrender.js ─▶ 描画サーバー  python -m mittler serve（1コマを JPEG で。ポートは OS が自動割り当て）
               ├─ 書き出し            ─▶ python -m mittler video ／ master（区間に分けて並列 → ffmpeg）
               ├─ セリフ              ─▶ tools/tts_gen.py（Gemini TTS／VOICEVOX）
               ├─ 生成のジョブ        ─▶ work/jobs/job_*.json ─▶ ジョブ係 tools/jobs.py ─▶ アダプタ（tools/engines.json が対応表）
@@ -164,7 +172,7 @@ VS Code ── extension.js ──（Webview の iframe）──▶ 編集画面
   - `mittler_api.py`：エージェントからの操作依頼（生成・解析・曲の納品・セリフ・書き出し・テイク・採用・カット編集・カットの段・見える操作 `ui`。一覧は AI 用ガイドの 7.53）。
   - `mittler_state.py`：フック本体。
   - `jobs.py`：ジョブ係。
-  - `h3_jobs.py`／`codex_jobs.py`／`openai_image_jobs.py`／`gemini_image_jobs.py`：生成アダプタ。
+  - 動画・画像の生成アダプタは `tools/engines.json` の `adapter` で確認します。
   - `tts_gen.py`：TTS 生成。
   - `make_proxy.py`：再生用の動画（MP4。`--format webm` も）の作成。
 - **検証スクリプト**：`smoke_*.py`（一覧は [テスト](AI/テスト.md)）。

@@ -152,7 +152,7 @@ def main():
     shutil.rmtree(kp, ignore_errors=True)
     (kp / '3d').mkdir(parents=True)
     (kp / '3d' / 's.py').write_text('# key test\n', encoding='utf-8')
-    fe = types.SimpleNamespace(root=kp, dir=kp, W=640, H=360, fps=30.0)
+    fe = types.SimpleNamespace(root=kp, dir=kp, scope='', W=640, H=360, fps=30.0)
     fake = work / 'fake_blender.exe'
     fake.write_bytes(b'')
     find0, ver0 = B.find, B.version

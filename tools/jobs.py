@@ -8,7 +8,7 @@
 - どのエンジンで作るかは、ジョブの engine（video.engine。絵は image.engine、無ければ既定）から tools/engines.json でアダプタを引いて、その submit・poll を呼ぶ
   （エンジンの決まりはアダプタの中。一覧と足し方は docs/生成エンジン.md）。
 - 画像（開始・終了の絵）：tools/codex_jobs.py → tools/gen/codex_image.py（Codex CLI の内蔵の画像生成。同時1件。参照は5枚まで。refs_ok・spec_coverage を記録）
-- 動画（🎬 の動画化）：tools/h3_jobs.py → H3 のキュー（Google ドライブの H3_tasks。docs/H3受け渡し契約.md）
+- 動画（🎬 の動画化）：tools/h3_jobs.py → H3 のキュー（Google ドライブの H3_tasks。docs/動画生成の受け渡し契約.md）
 - 動いている印：work/jobs/runner.json（pid・heartbeat）。ログ：work/jobs/runner.log
 """
 import argparse

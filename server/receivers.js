@@ -56,13 +56,14 @@ function create({ project, timelineFile, stateDir, readTimeline, withTimeline, o
       track: q.track || '', timeline: path.basename(timelineFile), root: tl.root || '.' };
     if (!d || !Number.isFinite(req.at) || req.at < 0 || (req.clip && !d.clip) || (req.track && !d.role)) throw error('prefs.badTarget');
     const c = target(tl, d, req);
+    if (req.destination === 'video_take' && ops.bothPlanFrames(c)) throw error('pl.bothFrames', { id: c.id });
     if (d.clip) req.fingerprint = hash(c);
     directory(project, inbox(id));
     directory(stateDir(), 'connector_requests');
     atomic.write(record(id), JSON.stringify(req));
     return { id, connector, prompt: String(q.prompt || ''), at: req.at, clip: req.clip, track: req.track,
       text: d.clip === 'tts' ? c.text : undefined, outputDir: inbox(id), extensions: formats[d.kind],
-      receive: 'python ' + path.basename(stateDir()) + '/api.py . connector-receive ' + id + ' --src result.' + formats[d.kind][0] };
+      receive: 'python ' + path.relative(project, stateDir()).split(path.sep)[0] + '/api.py "./' + path.basename(timelineFile) + '" connector-receive ' + id + ' --src result.' + formats[d.kind][0] };
   }
   async function probe(file, kind, ext) {
     try {

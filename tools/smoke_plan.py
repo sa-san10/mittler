@@ -4,11 +4,11 @@
 第2段階：参照のチップ（@import の読み取り・番号・だめなものは赤）・「＋キャラ」・キャラの外見と差分。
 --phase 3：開始の絵を本当に生成する（Codex CLI。1〜3分。使用量がかかる）→ テイクが入る → もう1本頼んですぐ止める。
 --phase 4 --fake-drive <フォルダ>：動画化（H3 は動かさない）。サーバーは環境変数 MITTLER_MYDRIVE・MITTLER_H3_ROOT をこの偽のドライブ（一時フォルダ）に向けて起動しておく。
-  inbox に依頼の YAML → 模擬の H3（下の mock_h3：docs/H3受け渡し契約.md の形かを確かめて、outbox に模擬の result.json と動画を置く）→ テイク → 採用で映像トラック → 1コマに映る。
+  inbox に依頼の YAML → 模擬の H3（下の mock_h3：docs/動画生成の受け渡し契約.md の形かを確かめて、outbox に模擬の result.json と動画を置く）→ テイク → 採用で映像トラック → 1コマに映る。
   → 止める：もう1本頼んで、H3 の順番待ちのあいだに止める（置いた依頼は inbox に残る）。
 --phase 5 --fake-drive …：第4段階のあと、声の参照（ref2va）。TTS のクリップ（試しの wav）→ audio(here) で口パクの依頼（mode ref2va・声の wav）→ 模擬の H3 で形を確かめる。
   声なしの ref2va・声つきの fl2va は、頼む前に止まる。
-H3 のランナーは Mittler の外にあり、ここからは動かさない（受け渡しの形は docs/H3受け渡し契約.md だけ）。
+H3 のランナーは Mittler の外にあり、ここからは動かさない（受け渡しの形は docs/動画生成の受け渡し契約.md だけ）。
 """
 import argparse
 import json
@@ -58,7 +58,7 @@ def frame_sha(pg, t):
       const h = await crypto.subtle.digest('SHA-256', b); return [...new Uint8Array(h)].map(x => x.toString(16).padStart(2, '0')).join(''); }""")
 
 
-# ---- 模擬の H3（ランナーの代わり）：アダプタが inbox に置いた依頼の YAML を読み、docs/H3受け渡し契約.md の形かを確かめて、模擬の結果を返す ----
+# ---- 模擬の H3（ランナーの代わり）：アダプタが inbox に置いた依頼の YAML を読み、docs/動画生成の受け渡し契約.md の形かを確かめて、模擬の結果を返す ----
 CONTRACT_KEYS = ['project', 'id', 'image', 'last_image', 'prompt', 'seconds', 'orientation', 'mode', 'ref_images', 'audio', 'audio_start', 'audio_seconds',
                  'ref_image_size', 'scheduler', 'steps', 'seed', 'fit', 'gen_seconds', 'lyrics', 'sing_start', 'sing_end']
 
@@ -140,7 +140,7 @@ def phase4(pg, pc):
           'YAML に project・開始と終了の絵・17k+5 の秒数・人物の外見')
     # 模擬の H3：依頼の形を契約で確かめて、outbox に結果、ComfyUI_output に動画（5.167 秒）を置く（ランナーは動かさない）
     fields, bad = mock_h3(fake, y)
-    check(not bad, f'依頼の形が契約（docs/H3受け渡し契約.md）どおり {bad}')
+    check(not bad, f'依頼の形が契約（docs/動画生成の受け渡し契約.md）どおり {bad}')
     pg.wait_for_function(f"() => {{ const c = window.MITTLER_EDITOR.tl.tracks.flatMap(t => t.clips).find(c => c.id === '{pc['id']}'); return c && (c.video.takes || []).length > 0; }}", timeout=120000)
     tl = saved(pg); c = next(c for t in tl['tracks'] for c in t['clips'] if c['id'] == pc['id']); k = c['video']['takes'][-1]
     check((proj / k['src']).is_file() and abs(k['dur'] - 5.167) < 0.01, f"動画のテイク（{k['src']}・{k['dur']}秒）")
@@ -185,7 +185,7 @@ def phase5(pg, pc):
         return
     y = new[0]
     fields, bad = mock_h3(fake, y, deliver=False)  # 模擬の H3：契約の形か（ref2va）
-    check(not bad, f'ref2va の依頼の形が契約（docs/H3受け渡し契約.md）どおり {bad}')
+    check(not bad, f'ref2va の依頼の形が契約（docs/動画生成の受け渡し契約.md）どおり {bad}')
     voice = fake / fields.get('audio', 'x')
     d = float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', str(voice)], capture_output=True, text=True).stdout or 0)
     check(fields.get('mode') == 'ref2va' and 'last_image' not in fields and voice.is_file() and abs(d - 5.0) < 0.05 and fields.get('audio_seconds') == 5.0

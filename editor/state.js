@@ -44,6 +44,8 @@
         adopt: ad ? Object.assign({}, ad, k ? { suno_id: k.suno_id, song_url: k.song_url, title: k.title || '' } : {}) : null };
     }));
     if (mus.length) st.music = mus;
+    const errors = OPS.planErrors(tl, $t);
+    if (errors.length) st.plan_errors = errors;
     // 編集画面に出ている描画のエラー（その時刻の1コマが描けなかった。全文。フックが AI に伝える）
     if (S.renderErr) st.render_error = { t: r3(S.renderErr.t), text: S.renderErr.text.slice(-6000) };
     return st;

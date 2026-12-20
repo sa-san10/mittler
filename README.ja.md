@@ -25,9 +25,13 @@
 ## 主な特徴
 
 - **VS Code 内で完結する AI 協業**：`*.cut.json` を開くと編集画面が立ち上がります。隣にエージェントを開き、映像を確認・操作しながら修正を頼めます。
-- **正本はタイムラインとコードだけ**：正本は `*.cut.json` と `effects/*.py` のみです。これらを Git で管理し、素材（`assets/`）・書き出し（`output/`）・作業ファイル（`work/`）は Git に入れません。
+- **シーンと番組の構成をファイルで管理**：正本は `*.cut.json`、任意の `*.setlist.json` と `effects/*.py` です。これらを Git で管理し、素材（`assets/`）・書き出し（`output/`）・作業ファイル（`work/`）は Git に入れません。
 - **時刻ベースで正確な Python 描画**：描画エンジン（`pyengine/mittler`）は時刻 `t` だけでフレームを決定するため、どのコマにも即座にシークでき、一時停止中の 1 コマがそのまま最終書き出しと同じ絵になります。
 - **編集画面とエージェントの連動**：選択中のクリップ・現在時刻・表示中の 1 コマが自動でエージェントに伝わり、ファイルが更新されると編集画面も即座に読み直されます。
+
+1つの作品に複数の `*.cut.json` を置けます。VS Code で各ファイルをダブルクリックすると別タブで開きます。AI ごとに担当シーンを決め、同じジングルを何度でも挟んで番組を1本の MP4 にできます。手順は [複数のシーンとセットリスト](docs/セットリスト.md) をご覧ください。
+
+シーン単体は「書き出し」、番組全体はその右の「セットリスト書き出し」（狭い画面ではフィルムのアイコン）を使います。全シーンを保存し、番組の `*.setlist.json` を選んで「書き出す」を押します。
 
 ## できること
 
@@ -47,6 +51,8 @@
   映像の速度調整、動きのキメを拍に合わせる音ハメ、フッテージの延長に対応します。クリップの右クリックから拍検出・文字起こし・ボーカル／伴奏分離・人物ポーズ・マスク・切り抜きを実行できます（解析用 Python が必要。インストールガイドの 9）。
 - **書き出し・高画質化**
   品質・範囲（全体／一部）・ファイル名を指定し、区間分割の並列描画で `output/<名前>.mp4` に書き出します（SHA-256 を出力、途中キャンセル可能）。60fps のマスター書き出し（高画質は 4K 描画後に縮小）や、動画 1 本を高画質化する `tools\enhance.cmd` も利用できます。
+
+既存の作品では **設定 → この作品 → AI 指示書を更新** で、`AGENTS.md`・`CLAUDE.md` の標準部分と AI 用ガイドをインストール済みの版にそろえられます。作品固有の追記は `<!-- mittler:end -->` の後に残します。
 
 ## インストール
 
@@ -155,7 +161,7 @@ tools\mittler.cmd serve <作品>\<名前>.cut.json --port 47811
 | 導入・設定一覧・安全 | [docs/インストールガイド.md](docs/インストールガイド.md)（セットアップ用スクリプトは `setup/`） |
 | ファイル形式・エフェクト作成 | [docs/タイムライン形式.md](docs/タイムライン形式.md) / [docs/エフェクトの書き方.md](docs/エフェクトの書き方.md) |
 | コード構成・アーキテクチャ | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| 生成連携の仕様 | [docs/H3受け渡し契約.md](docs/H3受け渡し契約.md)（動画生成） / [docs/Suno受け渡し契約.md](docs/Suno受け渡し契約.md)（曲） |
+| 生成連携の仕様 | [docs/動画生成の受け渡し契約.md](docs/動画生成の受け渡し契約.md)（動画生成） / [docs/Suno受け渡し契約.md](docs/Suno受け渡し契約.md)（曲） |
 | 動画制作の技術メモ | [docs/技術集/](docs/技術集/README.md)（人物マスク・拍・歌詞タイミング・音ハメ・口パク・文字演出など） |
 
 ## リポジトリ構成
@@ -168,7 +174,7 @@ tools\mittler.cmd serve <作品>\<名前>.cut.json --port 47811
 | `editor/` | 編集画面のフロントエンド（素の HTML / JS。ファイルごとの役割は [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)） |
 | `pyengine/mittler/` | Python 描画エンジン（1 コマ描画・描画サーバー・書き出し・音声・字幕・音量正規化・音ハメ・解析・マスター書き出し） |
 | `effects_lib/` | エフェクトの部品集。`common/`（字幕・重ね絵・フェード・色：新規作品に配布。ほかに 3D）、`false_maria/`（コードのみで描画する偽マリアのエフェクト 6 本）、`beatfx/`（拍連動演出）。部品一覧に表示するフォルダは `library.json` で管理 |
-| `tools/` | 補助ツール群：`mittler.cmd`（VS Code 内蔵 Node で実行）、`new_project.js`、`install_vscode.py`、`mittler_api.py`（エージェントから生成・解析を依頼）、`mittler_state.py`（フック）、`jobs.py`（生成ジョブ管理）、各生成アダプタ（`h3_jobs.py` / `codex_jobs.py` / `openai_image_jobs.py` / `gemini_image_jobs.py`、対応表は `engines.json`）、`smoke_*.py`（動作確認） |
+| `tools/` | 補助ツール群：`mittler.cmd`（VS Code 内蔵 Node で実行）、`new_project.js`、`install_vscode.py`、`mittler_api.py`（エージェントから生成・解析を依頼）、`mittler_state.py`（フック）、`jobs.py`（生成ジョブ管理）、各生成アダプタ（`codex_jobs.py` / `openai_image_jobs.py` / `gemini_image_jobs.py` ほか、対応表は `engines.json`）、`smoke_*.py`（動作確認） |
 | `setup/` | 初期設定チェック（`mittler_setup.py`）、Python パッケージ一覧、API キー確認、Claude Code スキル導入ツール |
 | `templates/` / `skills/` | 新規作品のひな形 / Claude Code 用スキル（新しい作品を始める） |
 | `docs/` | 上記「ドキュメント」一覧にある各種ガイド・仕様書 |

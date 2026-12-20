@@ -135,7 +135,7 @@ def spec(eng, clip, quality):
         'device': str(p.get('device') or 'auto').upper(), 'denoise': bool(p.get('denoise')), 'transparent': bool(p.get('transparent', True)),
         'view': str(p.get('view') or 'scene'), 'quality': quality,
     }
-    base = cache_root(eng.dir) / '3d' / _safe(clip.get('id', 'clip'))  # ふつうは作品の work/3d（names.py の cache_root）
+    base = cache_root(eng.dir) / eng.scope / '3d' / _safe(clip.get('id', 'clip'))  # ふつうは作品の work/3d（names.py の cache_root）
     d = base / _key(_canon(sp))
     if not d.exists():  # 前の鍵（数の書き方 3 と 3.0 で変わっていた）でためた絵があれば、新しい鍵の名前に付けかえて使い回す
         old = base / _key(sp)

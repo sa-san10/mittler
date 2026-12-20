@@ -125,7 +125,8 @@ def main():
                 shot('connections')
                 check(page.locator('.pf-state').count() >= 9, '組み込みエンジン一覧')
                 click('probe')
-                page.wait_for_selector('.pf-state[data-tone="warn"]')
+                # 既に警告がある PC でも、接続確認が終わってから次のページを開く。
+                page.wait_for_selector('#prefs:not([aria-busy]) .pf-state[data-tone="warn"]')
                 click('page-general')
                 field('scale').select_option('0.25')
                 field('follow').uncheck()
@@ -133,6 +134,32 @@ def main():
                 check(ev('() => S.pvScale === 0.25 && !MITTLER_FOLLOW.on'), '編集画面の設定')
                 click('page-project')
                 field('image_engine').select_option('nanobanana')
+                # 指示書の更新は設定の保存とは独立。旧版から移行し、追記と原本を残す。
+                original = ('# 既存の作品（Mittler の作品）\n\nMittler の作品フォルダです（2025-02-01 作成）。\n'
+                            '## 正本と中身\n## この作品での操作\n独自の決まり\n'
+                            '- 指示がなければ、人の変更と AI の変更を分けて作業ごとにコミットします。プッシュは依頼時だけです。\n'
+                            '## 作品メモ\n末尾の追記\n')
+                agents = proj / 'AGENTS.md'
+                agents.write_bytes(original.encode())
+                guide = proj / '.mittler/guide.md'
+                guide.write_bytes(b'old guide')
+                initial = f.read_bytes()
+                assert page.request.post(server.base + '/api/project/instructions', data={}).status == 403
+                click('instructions')
+                page.wait_for_function("() => document.querySelector('#pfInstructions').textContent.includes('バックアップ')")
+                shot('instructions')
+                updated = agents.read_text(encoding='utf8')
+                check(all(s in updated for s in ['既存の作品', '2025-02-01', '末尾の追記', '独自の決まり', '共通プロンプト', f.name])
+                      and '{{' not in updated and updated.count('## この作品での操作') == 1, '作品名と作成日と追記を残して指示書を更新')
+                check('@AGENTS.md' in (proj / 'CLAUDE.md').read_text(encoding='utf8') and '共通プロンプト' in guide.read_text(encoding='utf8'),
+                      'Claude の入口と AI ガイドを更新')
+                backups = list((proj / '.mittler').glob('instructions-*'))
+                check(len(backups) == 1 and (backups[0]/'AGENTS.md').read_bytes() == original.encode()
+                      and (backups[0]/'guide.md').read_bytes() == b'old guide', '元のファイルのバックアップ')
+                click('instructions')
+                page.wait_for_function("() => document.querySelector('#pfInstructions').textContent.includes('すでに')")
+                check(f.read_bytes() == initial and field('image_engine').input_value() == 'nanobanana'
+                      and list((proj / '.mittler').glob('instructions-*')) == backups, '再実行は変更なし・設定編集中の値とタイムラインを維持')
                 field('frames_gb').fill('12')
                 click('save')
                 page.wait_for_function("() => !S.saveTimer && !S.saving && S.tl.settings?.image_engine === 'nanobanana'")
@@ -179,6 +206,26 @@ def main():
                         cfg = dict(cfg, name='sample ' + dest, destination=dest)
                         rev = post(dict(action='save', revision=rev, connector=cfg))['revision']
                     opts = ['--clip', 'tts_1'] if dest == 'tts' else ['--clip', 'plan_1'] if dest in ('start_frame', 'end_frame', 'video_take') else []
+                    if dest == 'video_take':
+                        # 直前の 2 回の取り込みで開始・終了の絵が両方入った。生成前に AI にだけ通知する。
+                        page.wait_for_function("() => OPS.planErrors(S.tl, $t).length === 1")
+                        page.wait_for_timeout(1000)
+                        issue = sa.api(proj, 'state')['state']['plan_errors'][0]
+                        check(issue['clip'] == 'plan_1' and 'docs/AI/動画化.md' in issue['error'], '両方を配置した時点で担当の AI に知らせる')
+                        hook = subprocess.check_output([sys.executable, '-X', 'utf8', '.mittler/hook.py', f.name], cwd=proj)
+                        check(issue['error'] in hook.decode('utf8'), 'フックがルールの読み直しを伝える')
+                        for args in [('video', 'plan_1', '--dry'), ('video', 'plan_1', '--draft', '--dry'),
+                                     ('plan-resolve', 'plan_1', 'video'), ('connector', cfg['name'], *opts)]:
+                            failed = sa.api(proj, *args)
+                            check(failed['_code'] == 1 and 'docs/AI/動画化.md' in str(failed) and 'plan_1' in str(failed),
+                                  '両端の絵があると AI の依頼を止める ' + str(args))
+                        assert not list((proj / 'work/jobs').glob('job_*.json'))
+                        plan = next(c for _, c in clips if c['id'] == 'plan_1')
+                        plan['start_frame']['src'] = None
+                        f.write_text(json.dumps(tl), encoding='utf8')
+                        page.wait_for_function("() => OPS.planErrors(S.tl, $t).length === 0")
+                        page.wait_for_timeout(1000)
+                        check('plan_errors' not in sa.api(proj, 'state')['state'], '終了の絵だけに戻したらエラーを消す')
                     task = sa.api(proj, 'connector', cfg['name'], '--prompt', 'sample', '--at', 2, *opts)
                     assert task.get('ok') and task['connector']['instructions'] == cfg['instructions'], task
                     source = {'png': 'frames/plan_1_start_t1.png', 'mp4': 'videos/withsound.mp4', 'wav': 'voice/tts_3_t1.wav'}[task['extensions'][0]]

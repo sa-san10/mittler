@@ -111,7 +111,7 @@ def ensure(eng):
     h = hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]
     if got and got[0] == h:
         return got[1]
-    d = eng.root / 'work' / 'ass'
+    d = eng.root / 'work' / eng.scope / 'ass'
     d.mkdir(parents=True, exist_ok=True)
     p = d / f'sub_{h}.ass'
     if not p.exists():
@@ -122,7 +122,7 @@ def ensure(eng):
                 q.unlink(missing_ok=True)
         except OSError:
             pass
-    out = (eng.root, f'work/ass/{p.name}', fontsdir)
+    out = (eng.root, p.relative_to(eng.root).as_posix(), fontsdir)
     eng.cache['ass_file'] = (h, out)
     return out
 

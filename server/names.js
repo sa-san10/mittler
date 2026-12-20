@@ -73,4 +73,33 @@ function cacheRoot(project, e) {
   return root;
 }
 
-module.exports = { SETTINGS, OLD_SETTINGS, ENV_PREFIX, OLD_ENV_PREFIX, STATE_DIR, OLD_STATE_DIR, STATE_DIRS, TOKEN_HEADER, OLD_TOKEN_HEADER, FORMAT_PREFIX, OLD_FORMAT_PREFIX, formatOk, env, stateDirName, tokenOf, pickSetting, cacheRoot };
+// 既存作品の状態の置き場を固定。タイムラインを追加・削除しても起動中のタブを移動しない。
+function timelineScope(file) {
+  const project = path.dirname(file), dir = path.join(project, stateDirName(project));
+  const marker = path.join(dir, 'primary.json'), name = path.basename(file);
+  const key = s => process.platform === 'win32' ? s.toLowerCase() : s;
+  fs.mkdirSync(dir, { recursive: true });
+  if (!fs.existsSync(marker)) {
+    let primary = '';
+    for (const f of ['server.json', 'state.json']) {
+      try {
+        const prev = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+        primary = path.basename(prev.timeline_file || prev.timeline);
+        if (primary) break;
+      } catch { /* 初回 */ }
+    }
+    if (!primary && !fs.readdirSync(project).some(n => /\.cut\.json$/i.test(n) && key(n) !== key(name))) primary = name;
+    try { fs.writeFileSync(marker, JSON.stringify({ timeline: primary }), { flag: 'wx' }); }
+    catch (e) { if (e.code !== 'EEXIST') throw e; }
+  }
+  // 別プロセスが排他的に作成した直後は書き込みを待つ。
+  let primary;
+  for (let i = 0; ; ++i) {
+    try { primary = JSON.parse(fs.readFileSync(marker, 'utf8')).timeline; break; }
+    catch (e) { if (i === 10) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10); }
+  }
+  if (key(primary) === key(name)) return '';
+  return 'cuts/' + crypto.createHash('sha256').update(key(name)).digest('hex').slice(0, 20);
+}
+
+module.exports = { timelineScope, SETTINGS, OLD_SETTINGS, ENV_PREFIX, OLD_ENV_PREFIX, STATE_DIR, OLD_STATE_DIR, STATE_DIRS, TOKEN_HEADER, OLD_TOKEN_HEADER, FORMAT_PREFIX, OLD_FORMAT_PREFIX, formatOk, env, stateDirName, tokenOf, pickSetting, cacheRoot };

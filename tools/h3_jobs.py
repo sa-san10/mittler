@@ -1,4 +1,4 @@
-"""Mittler の「動画化」の H3 のアダプタ：H3 の決まりは全部ここ（サーバーの server.js は持たない）。受け渡しの形の正本は docs/H3受け渡し契約.md。
+"""Mittler の「動画化」の H3 のアダプタ：H3 の決まりは全部ここ（サーバーの server.js は持たない）。受け渡しの形の正本は docs/動画生成の受け渡し契約.md。
 エンジン h3-fl2va・h3-ref2va のアダプタとして tools/engines.json に登録してある（絵の Codex のアダプタ tools/codex_jobs.py と同じ形：build・submit・poll）。
 - build：ジョブを作るとき、編集画面のサーバー（server.js の createVideoJob）が呼ぶ。
     python tools/h3_jobs.py build  < エンジンに依らない依頼の JSON  → 1行の JSON {ok, video, sent, warnings} か {ok: false, error}
@@ -41,7 +41,7 @@ VOICE_MIN, VOICE_MAX = 1.5, 14.5  # ref2va の声の長さ（ランナーが前�
 REF2VA_MAX_REFS = 8         # ref2va の参照画像（開始の絵と合わせて 9 枚まで）
 REF2VA_DEFAULTS = {'ref_image_size': 'max', 'scheduler': 'beta', 'steps': 25}  # 顔の対策（偽マリアの ref2va v2 で採用した設定）
 DRAFT_STEPS, DRAFT_MIN, DRAFT_MAX = 10, 4, 40  # 下書きのステップ（既定・下限・上限）
-SIX_SECTIONS = re.compile(r'subject_definitions\s*:', re.I)  # 6節の形（ref2va の成功例の型。docs/H3受け渡し契約.md の 6）
+SIX_SECTIONS = re.compile(r'subject_definitions\s*:', re.I)  # 6節の形（ref2va の成功例の型。docs/動画生成の受け渡し契約.md の 6）
 
 
 

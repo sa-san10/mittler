@@ -90,7 +90,7 @@ async function pickParentFolder(start) {
 }
 // すでに開いているフォルダなら、別のウィンドウで開き直す案内は不要。
 async function openCreated(r, inPlace = false) {
-  await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(r.timeline), viewType);
+  await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(r.timeline), viewType, { preview: false });
   if (inPlace) {
     if (r.notes.length) vscode.window.showWarningMessage(r.notes.join($t('ext.notesSep')));
     return;
@@ -189,14 +189,21 @@ class TimelineEditor {
   async resolveCustomTextEditor(doc, panel) {
     const file = doc.uri.fsPath;
     panel.webview.options = { enableScripts: true };
-    let srv;
+    let srv, disposed = false;
+    panel.onDidDispose(() => {
+      disposed = true;
+      if (srv) release(file);
+      if (srv && lastUrl === srv.url) lastUrl = '';
+    });
+    panel.onDidChangeViewState(() => { if (panel.active && srv) lastUrl = srv.url; });
     try { srv = await acquire(this.ctx, file); }
-    catch (err) { panel.webview.html = `<body style="font-family:var(--vscode-font-family,sans-serif);font-size:var(--vscode-font-size,13px);color:var(--vscode-errorForeground,#f48771);background:var(--vscode-editor-background,#1f1f1f);padding:20px;line-height:1.6">${escHtml(I18N.errText(langNow(), err))}</body>`; return; }
+    catch (err) { if (disposed) return; panel.webview.html = `<body style="font-family:var(--vscode-font-family,sans-serif);font-size:var(--vscode-font-size,13px);color:var(--vscode-errorForeground,#f48771);background:var(--vscode-editor-background,#1f1f1f);padding:20px;line-height:1.6">${escHtml(I18N.errText(langNow(), err))}</body>`; return; }
+    if (disposed) { release(file); return; }
     const ext = await vscode.env.asExternalUri(vscode.Uri.parse(srv.url));
+    if (disposed) return;
     const origin = `${ext.scheme}://${ext.authority}`;
     panel.webview.html = html(ext.toString(true), origin, newNonce());
-    panel.onDidDispose(() => release(file));
-    lastUrl = srv.url;
+    if (panel.active) lastUrl = srv.url;
     hintSetup(srv);
   }
 }

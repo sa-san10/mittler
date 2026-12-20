@@ -11,6 +11,7 @@
 | Python のパッケージ | mittler | ccpy（pyengine/ccpy/ が mittler に読み替える） |
 """
 import hashlib
+import json
 import os
 import re
 from pathlib import Path
@@ -45,6 +46,24 @@ def state_dir_name(project):
 
 def state_dir(project):
     return Path(project) / state_dir_name(project)
+
+
+def timeline_scope(timeline):
+    """server/names.js の timelineScope と同じ。編集画面がない CLI でも使える。"""
+    tl = Path(timeline)
+    marker = state_dir(tl.parent) / 'primary.json'
+    key = tl.name.lower() if os.name == 'nt' else tl.name
+    try:
+        primary = json.loads(marker.read_text(encoding='utf-8'))['timeline']
+    except FileNotFoundError:
+        primary = '' if any(p != tl for p in tl.parent.glob('*.cut.json')) else tl.name
+    if key == (primary.lower() if os.name == 'nt' else primary):
+        return ''
+    return 'cuts/' + hashlib.sha256(key.encode('utf-8')).hexdigest()[:20]
+
+
+def timeline_state(timeline):
+    return state_dir(Path(timeline).parent) / timeline_scope(timeline)
 
 
 def cache_root(project):

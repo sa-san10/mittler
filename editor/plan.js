@@ -1,4 +1,4 @@
-// Mittler 編集画面：動画化予定（🎬 kind "plan"）のクリップ。media.js・assets.js のあとに読む。形は docs/タイムライン形式.md の plan、H3 との受け渡しは docs/H3受け渡し契約.md。
+// Mittler 編集画面：動画化予定（🎬 kind "plan"）のクリップ。media.js・assets.js のあとに読む。形は docs/タイムライン形式.md の plan、H3 との受け渡しは docs/動画生成の受け渡し契約.md。
 // クリップ：{type:'plan', start, dur, label,
 //   start_frame:{src, prompt, takes:[{id, src, engine, sent, created}], activeTake}, end_frame:{同じ},
 //   video:{prompt, engine:'h3-fl2va'|'h3-ref2va'|'pih3-fl2va'（pi-H3 も上書きは h3:{resolution, steps, attention, seed}）, takes:[{id, src, dur, engine, sent, created}], activeTake, adopted}}

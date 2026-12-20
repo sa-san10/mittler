@@ -1,5 +1,5 @@
 """pi-H3 のアダプタ（tools/pih3_jobs.py）の確かめ：偽の pi-H3 のクライアント（ai/pih3.py）を一時フォルダに作って、build・submit・poll を流す。
-本物の pi-H3 には何も送らない（絵の受け取り口 /upload/image も偽物に差しかえる）。  python -X utf8 tools/smoke_pih3.py
+本物の pi-H3 には何も送らない（絵の受け取り口 /upload/image も偽物に差しかえる）。  python -X utf8 tools/smoke_local_video.py
 """
 import json
 import os
@@ -70,7 +70,7 @@ class Runner:
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix='smoke_pih3_') as t:
+    with tempfile.TemporaryDirectory(prefix='smoke_local_video_') as t:
         run_all(Path(t))
 
 
@@ -159,7 +159,7 @@ def run_all(tmp):
     A.submit(run2, None, run2.job)
     pj2 = json.loads((pi / 'ai' / 'jobs' / run2.job['pih3']['job_id'] / 'prompt.json').read_text(encoding='utf-8'))
     check('first_frame' not in pj2['6']['inputs'] and pj2['21']['inputs']['duration'] == 4.5 and pj2['6']['inputs']['length'] == 124, 'text only: no images, slice 4.5 s')
-    print(f'smoke_pih3: {ok} ok')
+    print(f'smoke_local_video: {ok} ok')
 
 
 if __name__ == '__main__':

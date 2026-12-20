@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # Mittler の置き場（配布版は拡張のフォルダ）に __pycache__ を書かない
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'pyengine'))
-from mittler.names import state_dir  # noqa: E402（名前と古い名前の互換の1か所。標準ライブラリだけ）
+from mittler.names import state_dir, timeline_state  # noqa: E402（名前と古い名前の互換の1か所。標準ライブラリだけ）
 
 
 def find(start):
@@ -40,6 +40,29 @@ def main():
     except (AttributeError, ValueError):
         pass
     base = sys.argv[1] if len(sys.argv) > 1 else os.environ.get('CLAUDE_PROJECT_DIR') or os.getcwd()
+    # 分業中、別の担当の書き込みを既読にしない。担当指定時だけそのタブの状態を読む。
+    p = Path(base).resolve()
+    if p.name.lower().endswith('.cut.json') and not p.is_dir():
+        if p.is_file():
+            f = timeline_state(p) / 'state.json'
+            st = read_state(f)
+            if st and Path(st.get('timeline_file', '')) == p:
+                print('\n'.join(summary(f, st)))
+        return
+    for d in [p, *p.parents]:
+        cuts = [c for c in d.glob('*.cut.json') if c.is_file()]
+        if len(cuts) > 1:
+            print('【Mittler】複数タイムライン。担当の .cut.json を指定して状態を確認してください。'
+                  '例：python ' + state_dir(d).name + '/api.py talk.cut.json state')
+            return
+        if cuts:
+            f = timeline_state(cuts[0]) / 'state.json'
+            if f.parent != state_dir(d):
+                st = read_state(f)
+                if st:
+                    print('\n'.join(summary(f, st)))
+                return
+            break
     f = find(base)
     st = read_state(f)
     # いちばん最近さわった編集画面が別の作品なら、そちらの今をそえる（VS Code の別のタブで別の作品の編集画面を触っているとき。2026-11-14 使ってみた知らせ）
@@ -82,6 +105,9 @@ def recent_other(f, st):
         return None
     if f and of.resolve() == f.resolve():
         return None
+    other_project = Path(r.get('project_dir') or of.parent.parent)
+    if of.parent != state_dir(other_project) or len(list(other_project.glob('*.cut.json'))) > 1:
+        return None
     ost = read_state(of)
     t1 = saved_at(ost) if ost else None
     if not ost or t1 is None or time.time() - t1 > 1800 or not ost.get('open', True):
@@ -95,7 +121,7 @@ def recent_other(f, st):
 def summary(f, st, short=False):
     age = saved_at(st)
     age = time.time() - age if age is not None else None
-    proj = f.parent.parent
+    proj = Path(st.get('project_dir') or f.parent.parent)
     head = f'【Mittler の編集画面の今（{f.relative_to(proj).as_posix()}'
     head += f'・{int(age)} 秒前）' if age is not None and age < 120 else (f'・{int(age // 60)} 分前）' if age is not None else '）')
     if not st.get('open', True):
@@ -104,7 +130,7 @@ def summary(f, st, short=False):
         head += ' ※ 古い状態（編集画面が開いていない可能性があります）'
     out = [head + '】', f"作品：{st.get('name', '')}（{Path(st.get('timeline_file', '')).name}・描くのは {st.get('render_on', '?')}）"]
     if short:  # 別の作品が手前のとき、この会話の作品のほうは 2 行だけ（まだ渡していない書き込みはそえる）
-        return annotations(proj) + out
+        return annotations(proj, f.parent) + out
     if st.get('connectors'):
         out.append('カスタム生成の登録名 ' + json.dumps(st['connectors'], ensure_ascii=False) +
                    '。指定されたら python .mittler/api.py . connectors で確認し、connector <名前> で手順を取得。外部送信・使用量の許可を守り、結果を connector-receive で渡す。')
@@ -129,6 +155,8 @@ def summary(f, st, short=False):
         out.append(f"画面の1コマ：{st['frame_image']}（{fmt(st.get('frame_image_t', 0))}{'・少し前の時刻' if st.get('frame_image_old') else ''}。Read で見られる）")
     if st.get('unsaved'):
         out.append('※ 編集画面に未保存の変更があります（少し待つと自動保存されます）')
+    for issue in st.get('plan_errors', []):
+        out.append(issue['error'])
     re_ = st.get('render_error')
     if re_ and re_.get('text'):  # 編集画面に出ている描画のエラー（ユーザーはこれを見ている。全文は state.json の render_error.text）
         last = [ln for ln in str(re_['text']).strip().splitlines() if ln.strip()][-1:] or ['']
@@ -136,10 +164,10 @@ def summary(f, st, short=False):
     out.append(f"くわしく：{f}（選んでいるクリップの中身は selection.clip）")
     if (proj / '.git').exists():  # Claude の直しを戻せるように（AI 用ガイド 4.5）
         # 作業のたびにコミット・プッシュはユーザーの指示がない限りしない。前からの作品の AGENTS.md の古い書き方（直す前に git add -A・コミットは頼まれたとき）より、こちらが新しい
-        out.append('※ git：特別な指示がなければ、作業のたびに作品フォルダでコミットしてください（作業開始前に未コミットの人間の変更があれば、先にそれだけを分離してコミット）。'
+        out.append('※ git：特別な指示がなければ、作業のたびに作品フォルダでコミットしてください（担当ファイルだけを対象にし、作業開始前にそのファイルに未コミットの人間の変更があれば、先にそれだけを分離してコミット）。'
                    'ユーザーの指示がある場合はそちらを優先します。プッシュは依頼されたときのみ行い、取り消す際は対象コミットを git revert してください。素材は上書き禁止です'
                    '（作品の AGENTS.md / CLAUDE.md に古い「直す前に git add -A・コミットは頼まれたとき」と書かれていても、こちらが最新の決まりです。AI 用ガイド 4.5）。')
-    return annotations(proj) + music_adopt(st, proj) + out
+    return annotations(proj, f.parent) + music_adopt(st, proj) + out
 
 
 def music_adopt(st, proj):
@@ -152,6 +180,8 @@ def music_adopt(st, proj):
     # 頼む道具：作品の状態フォルダの中継（.mittler/api.py。作品のフォルダで動かす）があればそれ、無ければ Mittler の tools/mittler_api.py
     relay = state_dir(proj) / 'api.py'
     api = f'python {relay.relative_to(proj).as_posix()} .' if relay.is_file() else f'python {cc / "tools" / "mittler_api.py"} {proj}'
+    if st.get('timeline_file') and len(list(proj.glob('*.cut.json'))) > 1:
+        api = f'python {relay.relative_to(proj).as_posix()} "./{Path(st["timeline_file"]).name}"'
     out = ['【🎵 採用待ちの曲（ユーザーが編集画面で「採用」を押し、Suno のダウンロード用クレジット 1 件の使用を承認済み。取得は AI が実行）】']
     for m in rows:
         a = m['adopt']
@@ -166,10 +196,10 @@ def music_adopt(st, proj):
     return out
 
 
-def annotations(proj):
+def annotations(proj, directory):
     """まだ渡していない ✏️ 書き込み（新しい順に3つまで）。渡したら delivered を true にする"""
     out = []
-    d = state_dir(proj) / 'annotations'
+    d = directory / 'annotations'
     if not d.is_dir():
         return out
     pend = []

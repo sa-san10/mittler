@@ -98,7 +98,9 @@ function create(o) {
   put('characters.json', fs.readFileSync(path.join(TEMPLATE, 'characters.json'), 'utf8'));
   put('pronunciation.json', fs.readFileSync(path.join(TEMPLATE, 'pronunciation.json'), 'utf8'));  // 読み辞書（Gemini TTS。足すのはユーザーが言ったときだけ）
   put('.gitignore', fs.readFileSync(path.join(TEMPLATE, 'gitignore.txt'), 'utf8'));
-  for (const n of ['AGENTS.md', 'CLAUDE.md', 'README.md']) put(n, fill(fs.readFileSync(path.join(TEMPLATE, n), 'utf8')));  // AGENTS.md が本文、CLAUDE.md はそれを読み込む入口
+  const instructions = require('../server/project_instructions');
+  for (const n of instructions.FILES) put(n, instructions.render(n, vars) + '\n');
+  put('README.md', fill(fs.readFileSync(path.join(TEMPLATE, 'README.md'), 'utf8')));
   // Claude Code のフック：話しかけるたびに、編集画面の今（選んでいるもの・時刻）を Claude にそえる（状態フォルダの中継 .mittler/hook.py → Mittler の tools/mittler_state.py）。
   // 書き方は HOOK_CMD（絶対パスなし。下の説明）。.claude/settings.json がもうあれば（Claude Code で開いていたフォルダ）、ほかの設定は残してフックだけ足す
   put(path.join('.claude', 'settings.json'), JSON.stringify(st, null, 2) + '\n');

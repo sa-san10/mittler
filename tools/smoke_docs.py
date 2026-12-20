@@ -10,6 +10,7 @@
   FLAG     道具の引数（--…）が、その道具のコードにある（mittler_setup.py・new_project.js・install_vscode.py・mittler.cmd serve・python -m mittler）
   SECTION  章番号の参照先がある。AI 用ガイドの案内表が分冊の見出しと一致し、番号が重複しない
   SMOKE    文書に出てくる smoke_*.py が tools/ にあり、tools/ の smoke_*.py は AI 用ガイドの 7 に全部出てくる
+  VIDEO    文書名と本文に組み込み動画エンジンの ID や既知のモデル名を固定していない
   OLDNAME  古い名前（claude-cut・ccpy・claudeCut・cc.cmd・CC_*・.claude-cut…）が、互換の説明（前の名前・古い名前・改名・互換…と書いてある行）の外に残っていない
   PERSONAL 作者の PC の言葉（ドライブ文字で始まるパスと、_非公開/公開の検査.json の作者の環境の言葉）が、入口の文書に残っていない。
            コードの既定値（server/defaults.js などに実際に書いてある、ドライブ文字で始まる値）を説明している行は数えない
@@ -26,7 +27,7 @@ VERBOSE = '-v' in sys.argv
 fails, infos = [], []
 
 PRIVATE = ('_非公開/', 'docs/作業記録/', 'importers/')  # importers/ は公開用の書き出し（tools/export_public.py の EXCLUDE）に入らない作者用の道具
-LOOSE = ('docs/H3受け渡し契約.md', 'docs/Suno受け渡し契約.md')  # OLDNAME・PERSONAL は数だけ（契約の実物の例）
+LOOSE = ('docs/動画生成の受け渡し契約.md', 'docs/Suno受け渡し契約.md')  # OLDNAME・PERSONAL は数だけ（契約の実物の例）
 DIRS = 'docs|tools|server|editor|pyengine|setup|skills|templates|effects_lib|importers'
 ROOT_FILES = {'README.md', 'README.ja.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'AGENTS.md', 'CLAUDE.md', 'package.json', 'extension.js', 'extension_setup.js',
               '.gitignore', '.gitattributes'}
@@ -130,7 +131,12 @@ def main():
     groups = {'.'.join(p.split('.')[:i]) for p in ids for i in range(1, p.count('.') + 1)}
     server = read('server/server.js')
 
-    bad = {k: [] for k in ('LINK', 'PATH', 'SETTING', 'ENV', 'API', 'FLAG', 'SECTION', 'SMOKE', 'OLDNAME', 'PERSONAL')}
+    # 作例や契約書、旧 ID も含め、エージェントが特定のモデル指定と誤解しないようにする。
+    engines = json.loads(read('tools/engines.json'))['engines']
+    video_ids = [re.escape(key) for key, item in engines.items() if item['kind'] == 'video']
+    video_names = re.compile('|'.join(video_ids + [r'minimax[ _-]*h3', r'(?<![a-z0-9])(?:pi[-_ ]?)?h3(?![a-z0-9])', 'fl2va', 'ref2va']), re.I)
+
+    bad = {k: [] for k in ('LINK', 'PATH', 'SETTING', 'ENV', 'API', 'FLAG', 'SECTION', 'SMOKE', 'VIDEO', 'OLDNAME', 'PERSONAL')}
     n = {k: 0 for k in bad}
     loose_old, loose_personal, private_refs = {}, {}, []
     # AI 用ガイドの節番号は ## のみ。### 以下の手順名に含まれる数字は数えない。
@@ -145,6 +151,9 @@ def main():
     n['SECTION'] += len(sections)
 
     for f in mds:
+        n['VIDEO'] += 1
+        if video_names.search(f):
+            bad['VIDEO'].append(f)
         base = Path(f).parent
         loose = f.startswith(LOOSE)
         in_code = False
@@ -152,6 +161,8 @@ def main():
         in_private = False  # <!-- private:begin -->〜<!-- private:end --> の中（公開用の書き出しで落とす作者の環境の話）は PERSONAL・_非公開 を数えない
         for i, line in enumerate(read(f).splitlines(), 1):
             at = f'{f}:{i}'
+            if video_names.search(line):
+                bad['VIDEO'].append(at)
             if re.match(r'\s*<!--\s*private:(begin|end)\b', line):
                 in_private = 'begin' in line
                 continue

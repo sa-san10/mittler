@@ -1,5 +1,6 @@
 """Mittler：編集画面に頼む道具の中継（作品の状態フォルダ .mittler/ に、拡張が作品を開くたびに書く。直さない。標準ライブラリだけ）。
   python .mittler/api.py . status        （作品のフォルダで。引数は Mittler の tools/mittler_api.py と同じ。使い方は AI 用ガイドの 7.53）
+  python .mittler/api.py talk.cut.json state  （複数のタイムラインがあるとき）
 隣の env.json に書いてある Mittler の場所の tools/mittler_api.py を、そのまま動かす（作品に Mittler の絶対パスを書かないための中継）。
 env.json の場所に Mittler が無い（拡張を更新して、まだ作品を開いていない）ときは、入っている Mittler の拡張のうち新しいものを使う。
 """

@@ -800,7 +800,7 @@ const load = Module._load; Module._load = function (req) { return req === 'vscod
 const ext = require(path.join(root, 'extension.js'));
 const err = console.error; console.error = () => { };
 ext.activate({ subscriptions: [] });
-const panel = () => { const p = { webview: { options: null, html: '' }, dispose: null, onDidDispose(fn) { p.dispose = fn; } }; return p; };
+const panel = () => { const p = { active: true, onDidChangeViewState(fn) { p.focus = fn; }, webview: { options: null, html: '' }, dispose: null, onDidDispose(fn) { p.dispose = fn; } }; return p; };
 const up = port => new Promise(ok => { const q = http.get({ host: '127.0.0.1', port, path: '/api/timeline', timeout: 2000 }, r => { r.resume(); ok(true); }); q.on('error', () => ok(false)); q.on('timeout', () => { q.destroy(); ok(false); }); });
 (async () => {
   const out = {};
@@ -811,6 +811,15 @@ const up = port => new Promise(ok => { const q = http.get({ host: '127.0.0.1', p
   const port = h => (/127\\.0\\.0\\.1:(\\d+)/.exec(h) || [])[1];
   out.ports = [port(a.webview.html), port(b.webview.html)];
   out.up = await up(+out.ports[0]);
+  const other = path.join(path.dirname(tl), 'second.cut.json');
+  require('fs').copyFileSync(tl, other);
+  const c = panel();
+  await provider.resolveCustomTextEditor({ uri: { fsPath: other } }, c);
+  const port2 = port(c.webview.html);
+  out.separate = !!port2 && port2 !== out.ports[0] && await up(+port2);
+  c.dispose();
+  require('fs').unlinkSync(other);
+  a.focus();
   a.dispose(); out.upAfterOne = await up(+out.ports[0]);
   b.dispose(); await sleep(1500); out.upAfterBoth = await up(+out.ports[0]);
   console.error = err;
@@ -824,6 +833,7 @@ const up = port => new Promise(ok => { const q = http.get({ host: '127.0.0.1', p
     check('&lt;img src=1' in eh and '<img' not in eh, f"B16-7 拡張のエラーの画面が HTML をエスケープする（{eh[-110:] or res}）")
     ports = res.get('ports') or [None, None]
     check(ports[0] and ports[0] == ports[1], f'B16-8 同じタイムラインを同時に 2 つ開いても、サーバーは 1 つ（ポート {ports}）')
+    check(res.get('separate'), 'B16-8 同じフォルダの別ファイルは独立したサーバーで開く')
     check(res.get('up') and res.get('upAfterOne') and res.get('upAfterBoth') is False, f"B16-8 片方を閉じてもサーバーは残り、両方閉じたら止まる（{[res.get(k) for k in ('up', 'upAfterOne', 'upAfterBoth')]}）")
     # 1・5・6. サーバー：/project/%E0 は 400／仕上げの段に入ってからの「止める」は「できた」になる（.cancel を残さない）／再生用の動画づくりは止められる
     stub = d / 'stub'; stub.mkdir(exist_ok=True)
@@ -853,7 +863,9 @@ const up = port => new Promise(ok => { const q = http.get({ host: '127.0.0.1', p
         hit = j.get('state') == 'muxing'
         S.call('/api/export/cancel', {})
         j = wait_state(('done', 'error', 'cancelled'))
-        mp4, cancel = P / 'output' / 'b16mux.mp4', P / 'output' / 'b16mux.mp4.cancel'
+        mp4 = P / j['result']['path']
+        assert mp4.name == 'b16mux.mp4' and (P / 'output') in mp4.parents
+        cancel = mp4.with_suffix('.mp4.cancel')
         if hit:
             check(j.get('state') == 'done' and '間に合わず' in str(j.get('warning')) and mp4.is_file() and not cancel.exists(),
                   f"B16-5 仕上げの段での「止める」：書き出しは「できた」になり、そう知らせる・.cancel が残らない（{j.get('state')}・{str(j.get('warning'))[:30]}・.cancel {cancel.exists()}）")

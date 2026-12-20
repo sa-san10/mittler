@@ -3,6 +3,33 @@
 Notable changes to Mittler. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions before 0.9.0 were development builds used by the author and were not published; they are summarized here so the history of each feature is visible.
 
+## [0.14.2] (alpha) - 2026-12-21
+
+### Changed
+- Removed named video generation models from the guides, examples and project instructions. Agents now check the user's request, each clip's override and the project default before choosing an appropriate model.
+
+## [0.14.1] (alpha) - 2026-12-20
+
+### Changed
+- Agent instructions now explicitly prohibit editing failed video takes without permission to pass review. Review the original and any authorized revision separately.
+
+## [0.14.0] (alpha) - 2026-12-20
+
+### Added
+- Update a project's AI instructions from the installed extension in project settings. Keep a backup of replaced files and preserve project notes outside the managed sections.
+
+## [0.13.0] (alpha) - 2026-12-20
+
+### Added
+- Select and export a setlist from the editor toolbar. Follow scene progress, cancel an export and open the finished MP4 in its folder. The editor suggests a new name if the file already exists.
+- Report plans with both frame images to agents through editor state and hooks. Block AI video requests for those plans before submission and link to the video rules.
+
+## [0.12.0] (alpha) - 2026-12-20
+
+### Added
+- Agents can target separate `*.cut.json` files in one project. Each editor tab has independent state, caches, job results and export paths.
+- Export a `*.setlist.json` as one MP4 with FFmpeg. Repeated scenes render once per export.
+
 ## [0.11.2] (alpha) - 2026-12-14
 
 ### Changed
@@ -23,7 +50,7 @@ Versions before 0.9.0 were development builds used by the author and were not pu
 ## [0.10.2] (alpha) - 2026-12-12
 
 ### Changed
-- Split the development rules and test instructions. The editor smoke suite now creates disposable projects and media for nine browser checks, including a simulated H3 queue.
+- Split the development rules and test instructions. The editor smoke suite now creates disposable projects and media for nine browser checks, including a simulated video queue.
 
 ### Fixed
 - Cancelling an export during renderer startup now preserves the stop request. Master exports also keep it when switching to rendering.
@@ -106,24 +133,24 @@ Versions before 0.9.0 were development builds used by the author and were not pu
 
 ### Added
 - Project default video engine `settings.video_engine` (like `settings.image_engine`): used when a plan clip has no `video.engine` and for new plan clips in the editor.
-- The project's `.mittler/env.json` now has `pih3_dir` (empty when pi-H3 is not found on this PC), so agents know pi-H3 is available.
-- The AI guide, the root and project-template `AGENTS.md`, the MV guide, the expression list and the API help now tell agents about pi-H3 from the start: ask H3 or pi-H3 in the first question and write the answer to `settings.video_engine`; pi-H3 needs no manual approval button, so agents may run `api video` themselves within the approved usage.
+- The project's `.mittler/env.json` records whether local video generation is available.
+- Updated agent instructions to cover video engine selection, project defaults and approval requirements.
 
 ## [0.9.3] (alpha) - 2026-11-29
 
 ### Changed
-- pi-H3 is now treated as a local H3 fl2va: engine `pih3-fl2va` (the 0.9.2 id `pih3-t2v` still works) accepts start and end images and follows the same job rules as H3 fl2va (prompt assembly, 17k+5 frames with both images, seed, overrides in `video.h3`). Portrait and other aspect ratios are supported. Defaults are 768p, 4 steps, dense attention (draft: 480p, 2 steps, spark). The shared length and prompt rules live in `tools/h3_jobs.py` (`fl2v_frames`, `plain_prompt`); H3 results are unchanged.
+- Local video generation now accepts start and end images and shares prompt, frame count and seed rules with the file queue adapter. The previous engine ID remains valid. Portrait and other aspect ratios are supported. Defaults are 768p, 4 steps and dense attention. Drafts use 480p, 2 steps and spark attention.
 
 ### Fixed
-- 0.9.2 said pi-H3 could not use start/end images. It can; only its bundled command-line request is text-only.
+- Corrected the 0.9.2 description of image support. Only the bundled command-line request is text-only.
 
 ## [0.9.2] (alpha) - 2026-11-29
 
 ### Added
-- Video engine `pih3-t2v` for pi-H3, a local text-to-video (with stereo sound) generator running on the same PC (`tools/pih3_jobs.py`, setting `mittler.pih3.dir`). Landscape only, 4–15 s, no start/end images or voice reference. See `docs/生成エンジン.md`.
+- Added local text-to-video generation with stereo sound. The initial integration supported landscape video, 4–15 s, without image or voice references. See `docs/生成エンジン.md`.
 
 ### Changed
-- The engine/adapter mechanism (how to add an engine, Codex and pi-H3 rules) moved from `docs/H3受け渡し契約.md` to the new `docs/生成エンジン.md`; the H3 document now covers only H3. Test with `tools/smoke_pih3.py` (fake client).
+- Moved adapter registration and local generation instructions to `docs/生成エンジン.md`. The file queue contract is in `docs/動画生成の受け渡し契約.md`. Tests use a fake client.
 
 ## [0.9.1] (alpha) - 2026-11-26
 
@@ -152,7 +179,7 @@ First version prepared for public release. It is an **alpha**: features, file fo
 
 ### Added
 - `CHANGELOG.md`, `CONTRIBUTING.md`, and a GitHub Actions workflow that runs checks requiring no browser, GPU, or media.
-- `docs/技術集/`: production techniques from the author's earlier videos (person masks, face/hand/pose, beats, lyric timing, beat-matched retiming, H3 video generation and lip sync, image generation, voices, text motion, color, verification), rewritten as general guides.
+- `docs/技術集/`: production techniques from the author's earlier videos (person masks, face/hand/pose, beats, lyric timing, beat-matched retiming, video generation and lip sync, image generation, voices, text motion, color, verification), rewritten as general guides.
 
 ## [0.8.x] - 2026-11-19
 

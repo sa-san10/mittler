@@ -10,7 +10,12 @@ import json
 import os
 import subprocess
 import time
+import sys
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'pyengine'))
+from mittler.names import timeline_scope
 
 ap = argparse.ArgumentParser()
 ap.add_argument('timeline')
@@ -23,7 +28,7 @@ ap.add_argument('--no-timeline', action='store_true', help='タイムライン�
 a = ap.parse_args()
 tlf = Path(a.timeline).resolve()
 src = Path(a.src).resolve()
-out = Path(a.out).resolve() if a.out else (tlf.parent / 'work' / 'proxy' / (src.stem + '.' + a.format))
+out = Path(a.out).resolve() if a.out else (tlf.parent / 'work' / timeline_scope(tlf) / 'proxy' / (src.stem + '.' + a.format))
 out.parent.mkdir(parents=True, exist_ok=True)
 tmp = out.with_name(out.stem + f'.part{os.getpid()}' + out.suffix)  # 拡張子はそのまま（ffmpeg が形を決める）
 t0 = time.time()

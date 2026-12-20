@@ -175,13 +175,19 @@ function start(opts) {
   // ためた絵などの置き場（作り直せる大きなもの）：PC の設定 mittler.cache.dir（単体は --cache-dir）→ 起動したときの環境変数 MITTLER_CACHE_DIR → 無し（作品の work/）。
   // 子のプロセス（描画サーバー・書き出し・マスター・裏で描く係）にも環境変数 MITTLER_CACHE_DIR で渡す（2026-11-22。作品を同期していても、ためた絵を送らないため）
   const cacheDirSet = opts.cacheDir || ENV0_CACHE_DIR;
-  if (cacheDirSet) process.env.MITTLER_CACHE_DIR = cacheDirSet; else delete process.env.MITTLER_CACHE_DIR;
-  const cacheRoot = () => NAMES.cacheRoot(project);
+  const cacheEnv = { MITTLER_CACHE_DIR: cacheDirSet || NAMES.env('CACHE_DIR') };
+  const renderEnv = () => ({ ...process.env, ...cacheEnv, PYTHONUNBUFFERED: '1' });
   const $t = (k, v) => I18N.tr(lang, k, v);  // 画面に返す文（名前は編集画面と同じ $t。tr はトラックの変数の名前に使っているので避けた）
   const KE = I18N.keyedError;                 // 鍵つきの例外（メッセージは日本語。画面に返すときに E で今の言葉に）
   const E = e => I18N.errText(lang, e);       // 例外 → 画面に返す文（鍵があれば訳す。無ければ生の文：Python の例外の文などはそのまま）
 
   const readTimeline = () => JSON.parse(fs.readFileSync(timelineFile, 'utf8'));
+  const tl0 = readTimeline();
+  if (!NAMES.formatOk(tl0.format)) throw KE('srv.badFormat', { f: tl0.format || $t('srv.none') });
+  const scope = NAMES.timelineScope(timelineFile);
+  const cacheRoot = () => path.join(NAMES.cacheRoot(project, cacheEnv), scope);
+  const workDir = path.join(project, 'work', scope);
+  const outputDir = path.join(project, 'output', scope);
   // このサーバーが起動した、時間のかかる子のプロセス（🔬 解析・TTS・再生用の動画・動画の音の取り出し）。サーバーを止めるとき（ウィンドウの再読み込み・/api/quit）に一緒に止める。
   // 前は止めていなかったので、解析の途中で画面を閉じると解析の python が走り続け（結果は取り込まれない）、もう一度頼むと GPU を取り合った（2026-11-12）。
   // 子の子（venv の python は起動用の python.exe が本体を起こす・解析が起こす ffmpeg）も止めるため、Windows は taskkill /T
@@ -390,8 +396,10 @@ function start(opts) {
     }
   }
   // 作品の状態フォルダ：.mittler/（今までの作品は .claude-cut/ のまま。決まりは names.js の stateDirName。サーバーが動いているあいだは変えない）
-  const STATE_NAME = NAMES.stateDirName(project);
+  const projectState = NAMES.stateDirName(project);
+  const STATE_NAME = scope ? projectState + '/' + scope : projectState;
   const stateDir = () => path.join(project, STATE_NAME);
+  fs.mkdirSync(stateDir(), { recursive: true });
   const serverInfo = () => path.join(stateDir(), 'server.json');
   function writeState(st) {
     fs.mkdirSync(stateDir(), { recursive: true });
@@ -501,11 +509,13 @@ function start(opts) {
     return { ok: true, files: n, gb: +(freed / 1e9).toFixed(2) };
   }
   // ---- 🎬 生成のジョブ（tools/jobs.py が流す。生成は常にこのPC）----
+  // 生成係は作品に一つ。クリップ ID は別のタブでも同じになり得る。
   const jobsDir = () => path.join(project, 'work', 'jobs');
+  const ownsJob = j => j && (j.timeline ? path.relative(timelineFile, path.join(project, j.timeline)) === '' : !scope);
   function writeJob(f, j) { const tmp = f + '.part'; fs.writeFileSync(tmp, JSON.stringify(j, null, 1)); ATOMIC.replace(tmp, f); }  // ジョブ係（Python）が読んでいる瞬間でも通るように
   function listJobs() {
     let names = []; try { names = fs.readdirSync(jobsDir()).filter(n => /^job_.*\.json$/.test(n)); } catch (e) { }
-    const jobs = names.map(n => { try { return JSON.parse(fs.readFileSync(path.join(jobsDir(), n), 'utf8')); } catch (e) { return null; } }).filter(Boolean)
+    const jobs = names.map(n => { try { return JSON.parse(fs.readFileSync(path.join(jobsDir(), n), 'utf8')); } catch (e) { return null; } }).filter(ownsJob)
       .map(j => { const o = Object.assign({}, j); if (o.image) o.image = { out: o.image.out, refs: (o.image.refs || []).length, engine: o.image.engine, model: o.image.model }; if (o.video) o.video = { out: o.video.out, seconds: o.video.seconds, engine: o.video.engine }; return o; });
     let runner = null; try { runner = JSON.parse(fs.readFileSync(path.join(jobsDir(), 'runner.json'), 'utf8')); } catch (e) { }
     return { jobs, runner: runner && Date.now() / 1000 - runner.heartbeat < 15 ? runner : null };
@@ -525,7 +535,7 @@ function start(opts) {
   }
   // 生成のアダプタ（エンジンの決まりを持つところ）：ジョブの engine から tools/engines.json でアダプタを引き、エンジンに依らない依頼を
   // python tools/<adapter>.py build の標準入力に渡して、ジョブの中身（動画は video・sent、絵は image・sent）と warnings を受け取る。
-  // H3 の決まりは tools/h3_jobs.py（docs/H3受け渡し契約.md）、Codex の決まりは tools/codex_jobs.py
+  // H3 の決まりは tools/h3_jobs.py（docs/動画生成の受け渡し契約.md）、Codex の決まりは tools/codex_jobs.py
   function adapterBuild(kind, engine, request) {
     const ent = ENGINES.engines[engine];
     if (!ent || ent.kind !== kind) return Promise.resolve({ ok: false, error: $t('srv.unknownEngine', { engine, what: $t(kind === 'video' ? 'srv.what.video' : 'srv.what.image') }) });
@@ -542,6 +552,7 @@ function start(opts) {
   // ここに残すのはエンジンに依らないこと：参照を開く・声の参照の場所と長さ・出力の名前（_t<n>）・シード・ジョブの id と状態（applied は /api/jobs/<id>/applied）
   async function createVideoJob(o) {
     const c = o.clip, v = c.video || {};
+    if (o.by === 'api' && OPS.bothPlanFrames(c)) throw KE('pl.bothFrames', { id: c.id });
     const ctx = planCtx(c.id, 'video'); ctx.clip = c;
     // エンジン：予定の video.engine → 作品の settings.video_engine（作品の既定）→ tools/engines.json の既定（編集画面の plan.js の videoEngine と同じ順）
     const pve = ((ctx.tl || {}).settings || {}).video_engine;
@@ -577,7 +588,7 @@ function start(opts) {
       built.video.audio.timeline = vf;
     }
     const id = 'job_' + new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14) + '_' + crypto.randomBytes(3).toString('hex');
-    const job = { id, kind: 'video', clip: c.id, which: 'video', state: 'queued', created: new Date().toISOString(), video: built.video, sent: built.sent, warnings };
+    const job = { id, timeline: path.basename(timelineFile), kind: 'video', clip: c.id, which: 'video', state: 'queued', created: new Date().toISOString(), video: built.video, sent: built.sent, warnings };
     fs.mkdirSync(jobsDir(), { recursive: true });
     writeJob(path.join(jobsDir(), id + '.json'), job);
     ensureRunner();
@@ -619,7 +630,7 @@ function start(opts) {
     built.image.out = out;
     if (engine !== ENGINES.default.image) built.image.engine = engine;  // 既定でないエンジンだけジョブに書く（ジョブ係が engines.json で引く）
     const id = 'job_' + new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14) + '_' + crypto.randomBytes(3).toString('hex');
-    const job = { id, kind: 'image', clip: c.id, which, state: 'queued', created: new Date().toISOString(), image: built.image, sent: built.sent };
+    const job = { id, timeline: path.basename(timelineFile), kind: 'image', clip: c.id, which, state: 'queued', created: new Date().toISOString(), image: built.image, sent: built.sent };
     writeJob(path.join(jobsDir(), id + '.json'), job);
     ensureRunner();
     return { ok: true, id, out, warnings: [...r.warnings, ...(built.warnings || [])] };
@@ -685,8 +696,6 @@ function start(opts) {
     });
     return out;
   }
-  const tl0 = readTimeline();
-  if (!NAMES.formatOk(tl0.format)) throw KE('srv.badFormat', { f: tl0.format || $t('srv.none') });
   const log = m => console.error('[mittler]', m);
   // 書き出し後に preview 自体を書き加えるので、更新時刻ではなく、そのほかの中身を比べる。
   // 開き直しても古い動画に戻らないよう、正本とは別に作品の状態フォルダに記録する。
@@ -716,7 +725,7 @@ function start(opts) {
   // 描くのはこのPC。python は PC ごとの設定（VS Code の mittler.render.*、単体なら --render-python・--ffmpeg-dir）か、タイムラインの render.python（pyrender.js）
   // タイムラインの render.python は確かめてから使う（pyrender.js の checkPython）。PC の設定と違えばログで知らせる
   const renderer = require('./pyrender').start({
-    project, timelineName: path.basename(timelineFile), log, local: opts.local,
+    project, timelineName: path.basename(timelineFile), log, local: opts.local, cacheEnv,
     render: { python: r0.python || '' }, defaultPython: DEF.renderPython, defaultFfmpegDirs: DEF.ffmpegDirs,
   });
   // 作品の状態フォルダに、この PC 用のファイル（env.json・AI 用ガイドの写し guide.md・中継 hook.py／api.py／engine.py）を書く（server/project_env.js。2026-11-13 パッケージ化）。
@@ -724,9 +733,9 @@ function start(opts) {
   const writeProjectEnv = () => {
     try {
       const l = renderer.local || {};
-      const r = require('./project_env').write(project, { stateName: STATE_NAME, renderPython: l.python, ffmpegDir: l.ffmpegDir, blender: blenderPath, pih3: pih3Dir, language: lang, by: 'server' });
-      if (r.written.length) log(`作品の ${STATE_NAME}/ に書いた：${r.written.join('・')}`);
-    } catch (e) { log(`作品の ${STATE_NAME}/ に env.json などを書けない：${e.message}`); }
+      const r = require('./project_env').write(project, { stateName: projectState, cacheDir: cacheEnv.MITTLER_CACHE_DIR, renderPython: l.python, ffmpegDir: l.ffmpegDir, blender: blenderPath, pih3: pih3Dir, language: lang, by: 'server' });
+      if (r.written.length) log(`作品の ${projectState}/ に書いた：${r.written.join('・')}`);
+    } catch (e) { log(`作品の ${projectState}/ に env.json などを書けない：${e.message}`); }
   };
   writeProjectEnv();
   renderer.ready.then(ok => { if (ok) writeProjectEnv(); });
@@ -797,7 +806,7 @@ function start(opts) {
     const j = bakeJobs(), t = Math.max(0, +from || 0);
     Object.assign(bake, { state: 'running', done: 0, total: 0, from: t, started: Date.now() });
     const pr = track(require('child_process').spawn(local.python, ['-X', 'utf8', '-B', '-m', 'mittler', 'bake', timelineFile, '--from', String(t), '--stop', bake.stopFile, ...(j ? ['--jobs', String(j)] : [])],
-      { cwd: path.join(ROOT, 'pyengine'), windowsHide: true, env: Object.assign({}, process.env, { PYTHONUNBUFFERED: '1' }) }));
+      { cwd: path.join(ROOT, 'pyengine'), windowsHide: true, env: renderEnv() }));
     bake.proc = pr;
     let buf = '';
     pr.stdout.on('data', d => {
@@ -863,7 +872,7 @@ function start(opts) {
     const inp = anInput(c, readTimeline());
     const stamp = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14);
     const id = 'an_' + stamp + '_' + crypto.randomBytes(2).toString('hex');
-    const job = { id, kind: o.kind, clip: c.id, clipType: c.type, clipStart: c.start, clipDur: c.dur, label: c.label || '', state: 'queued', created: new Date().toISOString(),
+    const job = { id, timeline: path.basename(timelineFile), kind: o.kind, clip: c.id, clipType: c.type, clipStart: c.start, clipDur: c.dur, label: c.label || '', state: 'queued', created: new Date().toISOString(),
       input: inp.rel, from: inp.t0, to: inp.t1, out: `assets/analysis/${String(c.id).replace(/[^A-Za-z0-9_-]/g, '_')}_${o.kind}_${stamp}`, by: o.by || 'editor' };
     anJobs.push(job); anSave(); notify('analyze'); pumpAnalyze();
     return { ok: true, id, out: job.out };
@@ -894,7 +903,7 @@ function start(opts) {
     const local = await renderer.ensure();  // ffmpeg のフォルダは描くときと同じ
     if (!fs.existsSync(avpy)) throw KE('srv.anNoPy', { py: avpy });
     fs.mkdirSync(outLocal, { recursive: true });
-    const env = Object.assign({}, process.env, { PYTHONUNBUFFERED: '1' }); if (local.ffmpegDir) env.PATH = local.ffmpegDir + path.delimiter + env.PATH;
+    const env = renderEnv(); if (local.ffmpegDir) env.PATH = local.ffmpegDir + path.delimiter + env.PATH;
     if (opts.analysisModels) env.AV_AI_MODELS = opts.analysisModels;  // 解析のモデルの置き場（PC の設定 mittler.analysis.modelsDir。無ければ環境変数 AV_AI_MODELS → analyze.py の既定）
     const r = await spawnCollect(avpy, ['-X', 'utf8', '-B', '-m', 'mittler.analyze', j.kind, path.join(root, ...j.input.split('/')), outLocal, ...range], { cwd: path.join(ROOT, 'pyengine'), env });
     let res = null; try { res = JSON.parse(fs.readFileSync(path.join(outLocal, 'result.json'), 'utf8')); } catch (e) { }
@@ -910,7 +919,60 @@ function start(opts) {
     fs.rmSync(rOut + '.cancel', { force: true });
     exportJob.state = 'rendering';
   }
+  // 番組は全タブ共通の output/ に保存する。候補は作品直下の通常ファイルに限定。
+  function setlistFiles() {
+    return fs.readdirSync(project, { withFileTypes: true })
+      .filter(f => f.isFile() && /\.setlist\.json$/i.test(f.name))
+      .map(f => f.name).sort((a, b) => a.localeCompare(b, lang, { numeric: true }));
+  }
+  function programName(file) {
+    const stem = file.replace(/\.setlist\.json$/i, '') || 'program';
+    let name = stem;
+    for (let n = 2; fs.existsSync(path.join(project, 'output', name + '.mp4')); n++) name = stem + '_' + n;
+    return name;
+  }
+  async function runSetlist(o) {
+    const name = o.name + '.mp4', rOut = path.join(project, 'output', name);
+    const jobs = Math.max(1, Math.min(32, Math.round(+o.jobs || 1)));
+    // 同じ番組を別のタブで実行しても停止要求が混ざらないようにする。
+    const cancelFile = path.join(stateDir(), 'setlist-' + crypto.randomBytes(12).toString('hex') + '.cancel');
+    for (const k of Object.keys(exportJob)) delete exportJob[k];
+    bakeStop('export');
+    Object.assign(exportJob, { state: 'preparing', setlist: o.setlist, name, jobs, rOut, cancelFile, started: Date.now() });
+    const local = await renderer.ensure();
+    if (exportJob.state === 'cancelling') { exportJob.state = 'cancelled'; return; }
+    const env = renderEnv();
+    if (local.ffmpegDir) env.PATH = local.ffmpegDir + path.delimiter + env.PATH;
+    const onLine = ln => {
+      if (exportJob.state === 'cancelling') return;
+      let m;
+      if ((m = /^SCENE (\d+)\/(\d+) (.+)$/.exec(ln))) {
+        Object.assign(exportJob, { scene: +m[1], scenes: +m[2], sceneName: m[3], done: 0, total: 0 });
+      } else if ((m = /^PROGRESS (\d+) (\d+)/.exec(ln))) {
+        Object.assign(exportJob, { done: +m[1], total: +m[2] });
+      } else if (ln === 'CONCAT') exportJob.state = 'muxing';
+      else if (ln.startsWith('LOUDNORM_WARN ')) exportJob.warning = ln.slice(14);
+    };
+    exportJob.state = 'rendering';
+    try {
+      const r = await runLines(local.python, ['-X', 'utf8', '-B', '-m', 'mittler', 'setlist',
+        path.join(project, o.setlist), rOut, '--jobs', String(jobs), '--cancel-file', cancelFile],
+        { cwd: path.join(ROOT, 'pyengine'), env }, onLine);
+      if (r.code === 3) { exportJob.state = 'cancelled'; return; }
+      if (r.code !== 0) throw KE('srv.exportFail', { where: I18N.L('ex.thisPC'), code: r.code, err: (r.err || r.out).slice(-1200) });
+      exportJob.result = { path: 'output/' + name, bytes: fs.statSync(rOut).size,
+        sha256: await sha256(rOut), dur: await probeDur(rOut).catch(() => 0), where: WHERE };
+      if (exportJob.state === 'cancelling') exportJob.warningKey = 'srv.cancelMissed';
+      exportJob.finished = Date.now();
+      exportJob.state = 'done';
+      log('セットリスト書き出し: ' + o.setlist + ' → ' + exportJob.result.path);
+    } finally {
+      exportJob.proc = null;
+      fs.rmSync(cancelFile, { force: true });
+    }
+  }
   async function runExport(o) {
+    if (o.setlist) return runSetlist(o);
     if (o.master) return runMaster(o);
     const tl = readTimeline(), fps = tl.fps || 30, revision = mediaRevision;
     const t0 = Math.max(0, +o.from || 0), t1 = Math.min(tl.duration, o.to != null && o.to !== '' ? +o.to : tl.duration);
@@ -926,7 +988,7 @@ function start(opts) {
     Object.assign(exportJob, { state: 'preparing', name, from: t0, to: t1, jobs, scale, step, draft, done: 0, total: Math.ceil(Math.round((t1 - t0) * fps) / step), sec: 0, started: Date.now(), wantProxy: !!o.proxy, cached: 0 });
     log(`書き出し: ${name}（${+t0.toFixed(3)}〜${+t1.toFixed(3)}秒・${jobs}並列${draft ? `・ドラフト ${+(fps / step).toFixed(2)}fps${scale < 1 ? `・大きさ 1/${Math.round(1 / scale)}` : ''}` : ''}）`);
     const local = await renderer.ensure();  // 描く python（プレビューと同じ）
-    const rOut = path.join(project, 'output', name);
+    const rOut = path.join(outputDir, name);
     Object.assign(exportJob, { rOut, where: WHERE });
     if (exportJob.state === 'cancelling') { exportJob.state = 'cancelled'; log('書き出し: 止めた'); return; }
     beginRendering(rOut);
@@ -943,7 +1005,7 @@ function start(opts) {
       else if (ln.startsWith('LOUDNORM_WARN ')) { exportJob.warning = ln.slice(14); log('書き出し: 注意 ' + exportJob.warning); }
     };
     const r = await runLines(local.python, ['-X', 'utf8', '-B', '-m', 'mittler', 'video', timelineFile, rOut, '--cancel-ready', '--jobs', String(jobs), '--from', String(t0), '--to', String(t1), ...dargs],
-      { cwd: path.join(ROOT, 'pyengine'), env: Object.assign({}, process.env, { PYTHONUNBUFFERED: '1' }) }, onLine);
+      { cwd: path.join(ROOT, 'pyengine'), env: renderEnv() }, onLine);
     exportJob.proc = null;
     if (!cancelMissed(r) && (exportJob.cancelled || r.code === 3 || exportJob.state === 'cancelling')) { exportJob.state = 'cancelled'; log('書き出し: 止めた'); return; }
     if (r.code) throw KE('srv.exportFail', { where: I18N.L('ex.thisPC'), code: r.code, err: (r.err || r.out).slice(-1200) });
@@ -1004,7 +1066,7 @@ function start(opts) {
       sec: 0, started: Date.now(), wantProxy: false, phase: 'check', phaseDone: 0, phaseTotal: 0, cfg: { scale, fps: M.fps, outHeight: outH, size: `${ow}×${oh}`, upscale: upText, kind: wup || '' } });  // kind：画質の値（anime・real・none。空＝選んでいない）。窓の表示用
     log(`マスター書き出し: ${name}（${+t0.toFixed(3)}〜${+t1.toFixed(3)}秒・${jobs || '自動の数の'}並列・${scale}倍のキャンバス・${M.fps}fps → ${ow}×${oh}・アップスケール ${upTextIn('ja')}${o.force ? '・scale 未対応も承知で' : ''}${o.fresh ? '・キャッシュを捨てて新規で' : ''}）`);
     const local = await renderer.ensure();
-    const rOut = path.join(project, 'output', name);
+    const rOut = path.join(outputDir, name);
     Object.assign(exportJob, { rOut, where: WHERE });
     if (exportJob.state === 'cancelling') { exportJob.state = 'cancelled'; log('マスター書き出し: 止めた'); return; }
     beginRendering(rOut);
@@ -1024,7 +1086,7 @@ function start(opts) {
       '--master-scale', String(M.scale), '--master-fps', String(M.fps), '--master-out', String(M.outHeight),
       '--esrgan', String(M.esrgan), '--esrgan-model', String(M.esrganModel), '--rife', String(M.rife), '--cache-gb', String(M.cacheGb), ...(ov ? ['--upscale', ov] : []), ...(o.force ? ['--force'] : []),
       ...(o.fresh ? ['--fresh'] : [])];  // キャッシュを捨てて新規で：この作品の work/master の upscale・interp を、チェックが通ったあとに全部捨ててから作る
-    const r = await runLines(local.python, args, { cwd: path.join(ROOT, 'pyengine'), env: Object.assign({}, process.env, { PYTHONUNBUFFERED: '1' }) }, onLine);
+    const r = await runLines(local.python, args, { cwd: path.join(ROOT, 'pyengine'), env: renderEnv() }, onLine);
     exportJob.proc = null;
     if (!cancelMissed(r) && (exportJob.cancelled || r.code === 3 || exportJob.state === 'cancelling')) { exportJob.state = 'cancelled'; log('マスター書き出し: 止めた'); return; }
     if (exportJob.stop) throw new Error(exportJob.stop.message);  // 書き出し前チェック・道具が無い：名指しの理由（描き始めていない）
@@ -1042,7 +1104,7 @@ function start(opts) {
     if (!['preparing', 'rendering', 'muxing'].includes(exportJob.state)) return;
     const was = exportJob.state; exportJob.state = 'cancelling';
     if (was === 'preparing') return;
-    try { fs.writeFileSync(exportJob.rOut + '.cancel', ''); } catch (e) { }
+    try { fs.writeFileSync(exportJob.cancelFile || exportJob.rOut + '.cancel', ''); } catch (e) { }
   }
   // 止めるのが間に合わなかった（音を混ぜる・つなぐ段に入ってからの「止める」は届かない）：書き出しは最後まで終わっているので「できた」にして、そう知らせる。
   // 前は、MP4 ができているのに「止めた」になり、<出力>.cancel も残った。→ true なら間に合わなかった（呼んだ側は「できた」の流れを続ける）
@@ -1446,7 +1508,7 @@ function start(opts) {
     const st = fs.statSync(f);
     const hash = crypto.createHash('sha1').update(`${relOf(f)}|${st.size}|${Math.trunc(st.mtimeMs)}|720`).digest('hex').slice(0, 10);
     const stem = path.basename(f, path.extname(f)).replace(/[^A-Za-z0-9_\-]/g, '_').slice(0, 40) || 'take';
-    const out = path.join(project, 'work', 'proxy', `take_${stem}_${hash}.mp4`);
+    const out = path.join(workDir, 'proxy', `take_${stem}_${hash}.mp4`);
     if (fs.existsSync(out)) return { ok: true, proxy: relOf(out), made: false };
     return once(out, async () => {
       if (fs.existsSync(out)) return { ok: true, proxy: relOf(out), made: false };
@@ -1486,7 +1548,7 @@ function start(opts) {
       if (tl.preview && tl.preview.proxy) keep.add(path.resolve(project, tl.preview.proxy).toLowerCase());
       await gcDir(path.join(stateDir(), 'thumbs'), 200 << 20, 4000);
       await gcDir(path.join(stateDir(), 'waves'), 100 << 20, 2000);
-      await gcDir(path.join(project, 'work', 'proxy'), 2 * (1 << 30), 100, keep);
+      await gcDir(path.join(workDir, 'proxy'), 2 * (1 << 30), 100, keep);
     } catch (e) { }
   }
   const gcTimer = setTimeout(() => { gcLocalCaches(); }, 5000);
@@ -1597,6 +1659,11 @@ function start(opts) {
     const sig = st.size + ':' + st.mtimeMs, prev = seen.get(full); seen.set(full, sig);
     return prev !== undefined ? prev !== sig : (st.mtimeMs >= T0 || st.birthtimeMs >= T0);
   }
+  // ディレクトリの通知がまとめられたときも、担当ファイルの最終更新を取りこぼさない。
+  // 同じ変更を二度通知しないように、両方の監視で同じ署名を使う。
+  const checkTimeline = () => { if (contentChanged(timelineFile)) notify('timeline'); };
+  contentChanged(timelineFile);
+  fs.watchFile(timelineFile, { interval: 500, persistent: false }, checkTimeline);
   let watcher = null;
   try {
     watcher = fs.watch(project, { recursive: true }, (ev, name) => {
@@ -1606,13 +1673,14 @@ function start(opts) {
       // （Claude が tools/mittler_api.py で頼んだものも。前は開いたときと、その画面で頼んだときしか見に行かなかったので、AI の側から置きかえても画面に出なかった）
       if (/^work\/jobs\/job_[^/]+\.json$/.test(n)) return contentChanged(path.join(project, name)) ? notify('jobs') : undefined;
       // 書き出し・作業ファイルでは読み直さない（Windows はフォルダ自体の変更 'work' も届く）
-      if (IGNORE.has(n.split('/')[0]) || n.endsWith('.tmp')) return;
+      if (IGNORE.has(n.split('/')[0]) || n.endsWith('.tmp') || /\.setlist\.json$/i.test(n)) return;
       // 素材の根 base/（偽マリアMV の書き出しの入力。マスクなど2万近いファイル）の変化では知らせない（前からの動き）
       if (n.split('/')[0] === 'base') return;
-      if (!contentChanged(path.join(project, name))) return;  // 読んだだけ（最後に開いた時刻）・フォルダの変化
-      const kind = path.resolve(project, name) === timelineFile ? 'timeline' : /^effects\/.+\.py$/i.test(n) ? 'effect'
-        : n === 'characters.json' ? 'characters' : /\.cut\.json$/.test(n) ? null : 'asset';
-      if (kind) notify(kind);
+      const full = path.resolve(project, name);
+      if (path.relative(timelineFile, full) === '') return checkTimeline();
+      if (/\.cut\.json$/i.test(n) || !contentChanged(full)) return;
+      const kind = /^effects\/.+\.py$/i.test(n) ? 'effect' : n === 'characters.json' ? 'characters' : 'asset';
+      notify(kind);
       // 絵・動画のファイル（同じ名前で上書きされたときも）：編集画面がサムネ・テイクの絵・プレビューを描き直す（描画サーバーは自分で更新時刻を見る）
       if (kind === 'asset' && MEDIA_EXT.test(n)) notify('media');
       if (kind === 'asset' && (MEDIA_EXT.test(n) || /\.(wav|mp3|m4a|ogg|flac|aac)$/i.test(n)) && usesMedia(n)) notify('proxy-dirty');
@@ -1632,6 +1700,16 @@ function start(opts) {
       if (!write && TOKEN_GET.has(p) && sent !== token && url.searchParams.get('token') !== token) return send(res, 403, { error: 'bad token' });
 
       if (p === '/' ) { res.writeHead(302, { Location: `/editor/?token=${token}` }); return res.end(); }
+      if (p === '/api/project/instructions' && req.method === 'POST') {
+        try {
+          const result = require('./project_instructions').update(project);
+          log('AI 指示書: ' + JSON.stringify(result));
+          return send(res, 200, { ok: true, ...result });
+        } catch (e) {
+          log('AI 指示書: ' + e.message);
+          return send(res, 409, { ok: false, error: e.key ? E(e) : $t('prefs.instructionsFailed') });
+        }
+      }
       if (p === '/api/preferences' || p === '/api/connectors') {
         if (sent !== token) return send(res, 403, { error: 'bad token' });
         try {
@@ -1641,7 +1719,8 @@ function start(opts) {
               if (!opts.preferences || !preferences.validate(opts, q.changes)) throw KE('prefs.invalid');
               if (!await opts.preferences.save(q.changes)) throw KE('prefs.cancelled');
             }
-            return send(res, 200, { ok: true, fields: preferences.list(opts), writable: !!opts.preferences, engines: ENGINES });
+            return send(res, 200, { ok: true, fields: preferences.list(opts), writable: !!opts.preferences, engines: ENGINES,
+              version: require('./project_env').about().version, stateDir: projectState });
           }
           let result;
           if (req.method === 'GET') result = { items: connectors.custom().map(({ name, destination, type, enabled, status }) => ({ name, destination, type, enabled, status })) };
@@ -1657,7 +1736,7 @@ function start(opts) {
       }
       if (p === '/api/timeline' && req.method === 'GET') {
         const timeline = readTimeline();
-        return send(res, 200, { file: path.basename(timelineFile), timeline, proxyStale: proxyStale(timeline) });
+        return send(res, 200, { file: path.basename(timelineFile), timeline, proxyStale: proxyStale(timeline), plan_errors: OPS.planErrors(timeline, $t) });
       }
       if (p === '/api/timeline' && req.method === 'PUT') {
         const v = JSON.parse((await readBody(req)).toString('utf8'));
@@ -1861,10 +1940,19 @@ function start(opts) {
         if (req.method === 'PUT') { const tmp = f + '.tmp'; fs.writeFileSync(tmp, await readBody(req)); ATOMIC.replace(tmp, f); return send(res, 200, { ok: true }); }
       }
       if (p === '/api/export' && req.method === 'GET') return send(res, 200, Object.assign({}, exportJob, { proc: undefined, proxyProc: undefined, where: WHERE, defaultJobs: Math.max(1, Math.min(16, require('os').cpus().length - 2)) }));
+      if (p === '/api/setlists' && req.method === 'GET') {
+        return send(res, 200, setlistFiles().map(file => ({ file, name: programName(file) })));
+      }
       if (p === '/api/export' && req.method === 'POST') {
-        if (EXPORT_BUSY.includes(exportJob.state)) return send(res, 409, { error: $t('srv.exportBusy') });
         const o = JSON.parse((await readBody(req)).toString('utf8'));
-        if (o.by === 'api') apiExportDefaults(o);  // API で頼んだ：決めていない値は窓の初めの値と同じに
+        if (EXPORT_BUSY.includes(exportJob.state)) return send(res, 409, { error: $t('srv.exportBusy') });
+        if ('setlist' in o) {
+          if (!setlistFiles().includes(o.setlist)) return send(res, 400, { error: $t('srv.setlistMissing') });
+          if (typeof o.name !== 'string' || !o.name.trim() || /[\\/:*?"<>|\x00-\x1f]/.test(o.name))
+            return send(res, 400, { error: $t('srv.programName') });
+          if (fs.existsSync(path.join(project, 'output', o.name + '.mp4')))
+            return send(res, 409, { error: $t('srv.programExists') });
+        } else if (o.by === 'api') apiExportDefaults(o);  // API で頼んだ：決めていない値は窓の初めの値と同じに
         runExport(o).catch(e => { exportJob.proc = null; Object.assign(exportJob, { state: 'error', error: E(e).slice(-1500) }); log('書き出し: 失敗 ' + String(e.message || e).slice(-1500)); });
         if (o.by === 'api') exportJob.by = 'api';
         notify('export');  // 開いている編集画面が進み具合を見に行く（export.js）
@@ -2015,7 +2103,9 @@ function start(opts) {
       const jm = /^\/api\/jobs\/(job_[\w-]+)\/(cancel|applied)$/.exec(p);
       if (jm && req.method === 'POST') {
         const f = path.join(jobsDir(), jm[1] + '.json'); if (!fs.existsSync(f)) return send(res, 404, { error: 'no job' });
-        const j = JSON.parse(fs.readFileSync(f, 'utf8')); j[jm[2] === 'cancel' ? 'cancel' : 'applied'] = true; writeJob(f, j);
+        const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+        if (!ownsJob(j)) return send(res, 404, { error: 'no job' });
+        j[jm[2] === 'cancel' ? 'cancel' : 'applied'] = true; writeJob(f, j);
         if (jm[2] === 'cancel') ensureRunner();
         return send(res, 200, { ok: true });
       }
@@ -2026,6 +2116,8 @@ function start(opts) {
         if (!ctx.clip) return send(res, 404, { error: 'no clip' });
         const text = o.text != null ? o.text : ((o.which === 'video' ? ctx.clip.video : ctx.clip[o.which]) || {}).prompt;
         const rr = require('./plan_refs').resolve(text, ctx);
+        if (o.by === 'api' && o.which === 'video' && OPS.bothPlanFrames(ctx.clip))
+          rr.errors.push($t('pl.bothFrames', { id: ctx.clip.id }));
         if (o.which !== 'video') { const en = imageEngine(ctx.clip[o.which], ctx.tl); rr.engine = en; rr.project_engine = projectImageEngine(ctx.tl); rr.max_refs = (ENGINES.engines[en] || {}).max_refs || 5; }  // 参照画像の上限（編集画面のチップ）
         return send(res, 200, rr);
       }
@@ -2044,10 +2136,10 @@ function start(opts) {
           const stem = path.basename(timelineFile).replace(/\.cut\.json$/, '').replace(/\.test$/, '');
           const mm = Math.floor(t / 60), ss = t - mm * 60;
           const name = `${stem}_${String(mm).padStart(2, '0')}m${ss.toFixed(3).padStart(6, '0').replace('.', 's')}_f${n}.png`;
-          const out = path.join(project, 'output', 'stills', name);
+          const out = path.join(outputDir, 'stills', name);
           fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, png);
           log(`PNG ${name}（${(png.length / 1e6).toFixed(1)}MB）`);
-          return send(res, 200, { ok: true, path: `output/stills/${name}`, bytes: png.length });
+          return send(res, 200, { ok: true, path: path.relative(project, out).split(path.sep).join('/'), bytes: png.length });
         } catch (e) { return send(res, 200, { ok: false, error: E(e) }); }
       }
       if (p === '/api/reveal' && req.method === 'POST') {  // 📂 書き出し先を開く：作品の中のファイル（無ければそのフォルダ）をエクスプローラーで
@@ -2132,13 +2224,13 @@ function start(opts) {
     server.listen(opts.port || 0, '127.0.0.1', () => {
       port = server.address().port;
       // Claude Code（編集画面の外）からジョブなどを頼むための入口：作品の状態フォルダ（.mittler。古い作品は .claude-cut）の server.json にポートとトークン（git には入らない。tools/mittler_api.py が読む）
-      try { fs.mkdirSync(stateDir(), { recursive: true }); fs.writeFileSync(serverInfo(), JSON.stringify({ port, token, pid: process.pid, started: new Date().toISOString(), timeline: path.basename(timelineFile) }, null, 1)); } catch (e) { log('server.json を書けない: ' + e.message); }
+      try { fs.mkdirSync(stateDir(), { recursive: true }); ATOMIC.write(serverInfo(), JSON.stringify({ port, token, pid: process.pid, started: new Date().toISOString(), timeline: path.basename(timelineFile) }, null, 1)); } catch (e) { log('server.json を書けない: ' + e.message); }
       ok({
         port, token, project, timelineFile,
         url: `http://127.0.0.1:${port}/editor/?token=${token}`,
         // 描く python の準備の結果：'' なら描ける。だめなら理由の鍵（'srv.py.noRenderPython' など）。拡張が「Mittler: 初期設定」へ案内するのに使う
         renderReady: renderer.ready.then(ok => (ok ? '' : (renderer.st.err && renderer.st.err.key) || 'error')),
-        close() { bakeStop('close'); if (watcher) watcher.close(); for (const c of clients) c.end(); server.close(); renderer.close(); cancelExport(); for (const pr of [...kids]) killTree(pr); markStateClosed();
+        close() { bakeStop('close'); if (watcher) watcher.close(); fs.unwatchFile(timelineFile, checkTimeline); for (const c of clients) c.end(); server.close(); renderer.close(); cancelExport(); for (const pr of [...kids]) killTree(pr); markStateClosed();
           try { const o = JSON.parse(fs.readFileSync(serverInfo(), 'utf8')); if (o.token === token) fs.unlinkSync(serverInfo()); } catch (e) { } },  // 自分の書いた server.json だけ消す
       });
     });

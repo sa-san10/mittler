@@ -465,6 +465,8 @@ class Engine:
     def __init__(self, timeline_file, hwaccel=None, draft=False, scale=1, fps=None, src_map=None):
         self.file = Path(timeline_file).resolve()
         self.dir = self.file.parent
+        from .names import timeline_scope
+        self.scope = timeline_scope(self.file)
         # ドラフト品質（ctx.draft）：True なら、対応したエフェクト（ctx.draft を読むもの）が軽い描き方をしてよい。読まないエフェクトは今までどおり。
         # 書き出しは --draft、描画サーバーは /frame?draft=1 の間だけ True。読み直し（load）では変えない
         self.draft = bool(draft)

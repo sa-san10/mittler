@@ -739,7 +739,7 @@ def run(a, eng):
     out.parent.mkdir(parents=True, exist_ok=True)
     cancel = Path(str(out) + '.cancel')
     t1 = a.t1 if a.t1 is not None else eng.duration
-    mdir = cache_root(eng.dir) / 'master'  # ふつうは作品の work/master（names.py の cache_root）
+    mdir = cache_root(eng.dir) / eng.scope / 'master'  # ふつうは作品の work/master（names.py の cache_root）
     target = max(eng.W, eng.H)  # キャンバスの長辺（FHD×2 なら 3840）
     fps = a.master_fps
     uses = clip_sources(eng, a.t0, t1)

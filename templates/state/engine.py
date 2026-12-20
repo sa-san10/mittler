@@ -1,5 +1,6 @@
 """Mittler：描画エンジンの中継（作品の状態フォルダ .mittler/ に、拡張が作品を開くたびに書く。直さない。標準ライブラリだけ）。
   python .mittler/engine.py stills <作品>.cut.json --at 5,12.5 --out work/stills     （どのフォルダからでも。引数は `python -m mittler` と同じ）
+  python .mittler/engine.py setlist program.setlist.json [出力.mp4] [--check] [--jobs 2]
 隣の env.json に書いてある「描く python」（この PC で編集画面が使っているもの）で、Mittler の pyengine の `python -X utf8 -B -m mittler …` を動かす。
 ffmpeg のフォルダ（env.json の ffmpeg_dir）は PATH の頭に足す。終わりの番号はエンジンのもの。
 env.json の場所に Mittler が無い（拡張を更新して、まだ作品を開いていない）ときは、入っている Mittler の拡張のうち新しいものを使う。

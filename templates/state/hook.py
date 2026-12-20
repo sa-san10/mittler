@@ -42,7 +42,7 @@ def main():
     if not md:
         print(f'【Mittler】Mittler の場所が分からない（{HERE / "env.json"}）。編集画面でこの作品の *.cut.json を開くと書かれる。')
         return
-    sys.argv = [str(md.joinpath(*TARGET)), str(HERE.parent)]
+    sys.argv = [str(md.joinpath(*TARGET)), str(HERE.parent / sys.argv[1]) if len(sys.argv) > 1 else str(HERE.parent)]
     try:
         runpy.run_path(sys.argv[0], run_name='__main__')
     except SystemExit:

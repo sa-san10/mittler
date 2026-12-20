@@ -5,6 +5,7 @@
       [--draft --step 2 --scale 0.5]  ドラフト：コマを間引く（step 2＝2コマに1コマだけ描く＝24fps なら 12fps。描く時間がほぼ 1/step）、
                                       描いた絵を縮める（scale。時間は変わらない、ファイルが小さくなる）、速い設定（veryfast・crf 23・AAC 128k）。音は全部入る。音量そろえはしない
                                       --draft はエンジンにも渡る（ctx.draft＝True。対応したエフェクトだけが軽く描く。機能追加案01）。stills に --draft を付けたときも同じ
+  python -m mittler setlist <program.setlist.json> [出力.mp4] [--jobs N] [--check] [--force]  順番に連結（同じシーンは再利用）
   python -m mittler serve <timeline.cut.json> [--port 47901] [--ahead コマ数]     描画サーバー（編集画面のプレビュー用。serve.py。--ahead 0 で先読みなし）
   python -m mittler mix <timeline.cut.json> <出力.wav> [--from S --to E]   音のトラックだけ混ぜる（mix.py。numpy なしでも動く）
   python -m mittler master <timeline.cut.json> <出力.mp4> [--check] [--force] [--fresh] [--jobs 4] [--from S --to E] [--upscale anime|real|none] …   🏆 マスター書き出し（master.py。機能追加案03 v2）
@@ -434,7 +435,7 @@ def _video(a, eng):
             pass
     print(f'CACHED {a.cached_frames} {total}', flush=True)
     print('MUXING', flush=True)
-    (tmp / 'list.txt').write_text(''.join(f"file '{p.as_posix()}'\n" for p in segs), encoding='utf-8')
+    (tmp / 'list.txt').write_text(''.join(f"file '{p.name}'\n" for p in segs), encoding='utf-8')
     if any(tr.get('kind') in ('tts', 'audio') for tr in eng.tl.get('tracks', [])):  # 音のトラックがあれば混ぜたもの（mix.py）
         from .mix import mix
         mixed = tmp / 'mix.wav'
@@ -452,7 +453,8 @@ def _video(a, eng):
     pre = out.with_name(out.stem + '_premaster' + out.suffix) if ln else out  # 正規化するときは、まず正規化前（premaster）を書く
     # 区間が1つ（--jobs 1）なら、つながずにそのまま載せる（concat を通すと、頭のパケットに SPS・PPS が入って映像のストリームが元と変わる）
     vin = ['-i', str(segs[0])] if len(segs) == 1 else ['-f', 'concat', '-safe', '0', '-i', str(tmp / 'list.txt')]
-    if ln:
+    part = getattr(a, 'setlist_part', False)
+    if ln or part:
         # loudnorm が直後に最終 MP4 へ AAC と +faststart を付けて作り直すため、premaster.mp4 は映像のみ無再エンコードで出力
         subprocess.run(['ffmpeg', '-y', '-loglevel', 'error'] + vin + ['-map', '0:v', '-c:v', 'copy', str(pre)], check=True)
     else:
@@ -461,6 +463,11 @@ def _video(a, eng):
                        check=True)
     try:
         _loudnorm(ln, tmp, out, pre, ea, ain, aout)
+        if part:
+            # 番組全体で一度だけ AAC にする。音量正規化を指定した場合も非圧縮の音を使う。
+            from .setlist import part_audio
+            inputs = ['-i', str(out.with_name(out.stem + '_loudnorm.wav'))] if ln else ain
+            part_audio(inputs, out.with_suffix('.wav'), count, eng.fps)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)  # 失敗しても作業のフォルダ（_tmp）を残さない
     print('wrote', out, f'{count} frames in {a.jobs} jobs, {time.time() - t_start:.0f}s' + (f'（{step} コマに 1 コマ）' if step > 1 else '') +
@@ -485,6 +492,9 @@ def _loudnorm(ln, tmp, out, pre, ea, ain=None, aout=None):
 
 
 def main():
+    if sys.argv[1:2] == ['setlist']:
+        from .setlist import main_setlist
+        return main_setlist(sys.argv[2:])
     if sys.argv[1:2] == ['enhance']:  # 動画1本を高画質に（enhance.py。引数はそちらで読む：オプションはアップスケールの方法だけ）
         from .enhance import main_enhance
         return main_enhance(sys.argv[2:])
@@ -533,6 +543,7 @@ def main():
     ap.add_argument('--first', type=int)                         # bake-part：描く最初と最後のコマ（どちらも入れる）
     ap.add_argument('--last', type=int)
     ap.add_argument('--stdin', action='store_true')              # 常駐ワーカーモード（segment / bake-part）
+    ap.add_argument('--setlist-part', action='store_true', help=argparse.SUPPRESS)
     ap.add_argument('--cancel-ready', action='store_true', help=argparse.SUPPRESS)
     a = ap.parse_args()
     # 編集画面ではサーバーが描画中にする前に前回の印を消す。起動中の停止要求は残す。

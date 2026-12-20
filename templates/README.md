@@ -19,6 +19,8 @@
 
 ## ひな形のルール
 
+- `server/project_instructions.js` が新規作成と既存作品の「AI 指示書を更新」で同じ `AGENTS.md` と `CLAUDE.md` を展開します。ひな形の前後には更新範囲を示すコメントを付けます。作品ごとの追記は `<!-- mittler:end -->` の後に残します。
+
 - 作品のファイル（`AGENTS.md`・`CLAUDE.md`・`README.md`・`.claude/settings.json`・タイムライン）には **Mittler の場所（絶対パス）を書きません**（2026-11-13 パッケージ化）。
 - ひな形に入れてよいプレースホルダは `{{TITLE}}`・`{{ID}}`・`{{DATE}}`・`{{TIMELINE}}` の 4 つだけです。PC ごとの情報は `.mittler/`（git 管理外）に配置します。
 - フックの記述形式は `tools/new_project.js` の `HOOK_CMD` を参照してください。

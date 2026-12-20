@@ -287,13 +287,26 @@ summary{cursor:pointer}
 #snapBtn{opacity:.6}
 #snapBtn.on{opacity:1;background:color-mix(in srgb,var(--snap) 24%,var(--btn2));border-color:color-mix(in srgb,var(--snap) 70%,var(--line2));color:var(--strong)}
 #snapMenuBtn{padding:0 4px;min-width:0;margin-left:1px}
-#exportBtn.busy,#masterBtn.busy{border-color:var(--accent);color:var(--strong);background:color-mix(in srgb,var(--accent) 20%,var(--btn2))}
+#exportBtn.busy,#setlistBtn.busy,#masterBtn.busy{border-color:var(--accent);color:var(--strong);background:color-mix(in srgb,var(--accent) 20%,var(--btn2))}
 #annotBtn.on{background:#e5372b;border-color:#e5372b;color:#fff}
 /* 狭い幅：ボタンの名前をたたむ（アイコンとツールチップは残る） */
-@media (max-width:1380px){#bar .lb.opt{display:none}}
-@media (max-width:1100px){#bar .lb{display:none}#bar{gap:4px;padding:0 6px}.zoom>span{display:none}.zoom input{width:84px}.status{max-width:30vw}}
+@media (max-width:1800px){
+  #bar{gap:3px;padding:0 6px}
+  #bar button{padding-inline:5px}
+  #bar button.ib{padding-inline:4px}
+  .zoom>span{display:none}.zoom input{width:80px}
+}
+@media (max-width:1599px){#bar .lb.opt{display:none}}
+@media (max-width:1320px){#bar .lb{display:none}#bar #setlistBtn .lb{display:inline}.status{max-width:30vw}}
+@media (max-width:1150px){#bar #setlistBtn .lb{display:none}}
 /* 幅が狭いとき：言葉の切り替え・ボタンの余白・ズームのつまみを細く（幅 900 でもバーに収まるように） */
-@media (max-width:1000px){#bar button{padding:1px 6px}#bar button.ib{padding:1px 5px}.langSel button{padding:0 4px}.zoom input{width:40px}#bar{gap:3px}}
+@media (max-width:1030px){
+  #bar{gap:2px;padding:0 3px}
+  #bar .gap{display:none}
+  #bar button{padding-inline:3px}
+  #bar button.ib{padding-inline:2px}
+  .zoom input{width:40px}
+}
 
 /* 上の段：左のアセット窓・プレビュー・右の欄 */
 #top{display:grid;grid-template-columns:290px 1fr 330px;min-height:0}
