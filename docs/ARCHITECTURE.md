@@ -59,6 +59,7 @@ VS Code ── extension.js ──（Webview の iframe）──▶ 編集画面
 
 1. **タイムラインの保存**：編集画面でクリップを動かすと、`editor/editor.js` がタイムラインを更新し（コマに乗る時刻は `n / fps` にそろえる）、`PUT /api/timeline` を送信します。サーバーは一時ファイルへ書いてから置き換えます（`server/atomic.js`）。
 2. **変更通知**：サーバーがファイルの変化を検知し、変更通知（`/api/events`）を配信します。エージェントが外部からファイルを書き換えたときも同じ経路で編集画面が読み直します。
+   - 作品内のキャッシュはシーン別に分ける前の保存先を監視対象から外します。素材一覧の通知（`asset`）は作品で共有し、タイムラインを描き直す `media` と再生用動画を無効にする `proxy-dirty` は変更された素材を参照するタブにだけ送ります。
    - 再生中の変更では、編集前の先読み画像と音声の予約を破棄し、同じ位置から再生を続けます。`editor/cacheplay.js` は編集時点と一致するキャッシュ地図だけを使います。
    - サーバーは再生用動画のパスと、書き出し開始時のタイムライン（`preview` を除く）のハッシュを作品の `.mittler/proxy_<識別子>.json` に記録します。旧版の動画で記録がなければ初回に開いたときの内容を基準にします。タイムラインが異なる場合や、エフェクト・画像・動画の変更を検知した場合は `/api/timeline` の `proxyStale` で古い動画の再生を防ぎます。
 3. **1 コマの要求**：編集画面が停止時刻の 1 コマを `GET /api/frame?t=…` で要求し、`server/pyrender.js` が描画サーバーの `/frame` に中継します。
@@ -125,7 +126,7 @@ VS Code ── extension.js ──（Webview の iframe）──▶ 編集画面
 
 ### 主なエンドポイント
 
-- **サーバー（`/api/`）**：`timeline`・`events`・`status`・`frame`・`still`・`export`・`master`・`tts`・`jobs`・`analyze`・`music`・`assets`・`thumb`・`wave`・`video_audio`・`effects`・`effects_lib`・`effects/add`・`blender/clear`・`file`・`state`・`annotate`・`presets/characters`・`new_project`・`warp/auto`・`lang`・`quit`
+- **サーバー（`/api/`）**：`timeline`・`events`・`status`・`frame`・`still`・`export`・`master`・`tts`・`jobs`・`analyze`・`music`・`assets`・`thumb`・`wave`・`video_audio`・`effects`・`effects_lib`・`effects/add`・`blender/clear`・`file`・`state`・`annotate`・`presets/characters`・`new_project`・`new_scene`・`warp/auto`・`lang`・`quit`
   - 2026-11-15 追加：`op`（タイムライン書き換え。名前一覧は `server.js` の `OP_TABLE`・`ASYNC_OPS`）・`tts/clip`・`tts/batch`（`/stop`）・`proxy`・`ui`（`/ui/<id>/done`）
 - **描画サーバー（`serve.py`）**：`/frame`・`/effects`・`/effects_lib`・`/flush`・`/warp`・`/info`・`/quit`
 
@@ -163,7 +164,7 @@ VS Code ── extension.js ──（Webview の iframe）──▶ 編集画面
 - **VS Code 拡張の入口**：`extension.js`（カスタムエディタ・コマンド）と `extension_setup.js`（コマンド「Mittler: 初期設定」：`setup/mittler_setup.py` で確認し、押されたときだけ globalStorage に描く python の venv を作成）。
 - **起動・作成・配布ツール**：
   - `mittler.cmd`：VS Code 内蔵の Node で実行（引数は `%*` のまま `mittler_launch.js` へ渡す。2026-11-15）。
-  - `new_project.js`：作品を作成（編集画面・コマンド・スキルすべて同じ `create()` を使用）。
+  - `new_project.js` は `create()` で作品を初期化し、`createScene()` で既存作品に空のシーンを追加します。シーン追加時は保存済みの設定を引き継ぎ、新しいタイムラインだけを排他的に作成します。
   - `build_vsix.py`：配布版の VSIX を作成。
   - `install_vscode.py`：開発版の入口をインストール（`--vsix` で配布版をインストール）。
   - `fix_hooks.py`：以前の作品のフックを現行形式に更新。

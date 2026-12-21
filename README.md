@@ -57,7 +57,7 @@ For detailed controls and workflows, see [docs/スターターガイド（人間
 1. In VS Code, go to *Extensions* → `…` → **Install from VSIX…** and select `mittler-<version>.vsix` (or run `code --install-extension mittler-<version>.vsix`).
 2. After installing, a notification appears once in the bottom-right corner: if the rendering Python or ffmpeg is missing, it says so and offers **Mittler: Setup**; otherwise it offers **New Project**.
 3. Run **Mittler: Setup** (from that notification or the Command Palette). It checks what is missing and, only when you press the button, creates a Python environment for rendering (numpy, OpenCV, Pillow; optionally moderngl for GPU 3D). ffmpeg and Python themselves are installed by you (it shows the `winget` commands).
-4. Create a project with **Mittler: New Project** (or **＋ New** in the editor), then open its `*.cut.json`.
+4. Create a project with **Mittler: New Project** (or **＋ New → New project** in the editor), then open its `*.cut.json`.
 
 > To build the VSIX from this repository, run `python tools\build_vsix.py` (outputs to `dist/`; see [docs/配布.md](docs/配布.md)).
 
@@ -102,7 +102,7 @@ Ensure **VS Code, Python 3.12 or later, ffmpeg (full build), and Git** are insta
 Create a new project folder from `templates/` using any of the following:
 
 - Open one empty, trusted folder in VS Code and click **Mittler: Create Project Here** on the status bar. This uses the folder name as the title and opens the timeline in the same window. Start the name with a letter or digit and use only ASCII letters, digits, `-` and `_`.
-- Click **＋ New** in the editor's top bar
+- Click **＋ New → New project** in the editor’s top bar
 - Open the VS Code Command Palette (`Ctrl+Shift+P`) → **Mittler: New Project**
 - Open an empty folder and ask your agent to start a new Mittler project (Claude Code skill)
 - Run `tools/new_project.js` from the command line
@@ -116,6 +116,8 @@ To inspect the raw JSON text, run **Mittler: Open as JSON**.
 - See [docs/インストールガイド.md](docs/インストールガイド.md), section 2 for switching between the VSIX release and the development version.
 
 ### Editing and exporting multiple scenes
+
+Choose **＋ New → Add a scene to this project**. Enter a file name and duration. Mittler opens a new `*.cut.json` in a separate VS Code tab with the same frame size, frame rate and project settings. The tracks are empty.
 
 Double-click each `*.cut.json` in VS Code to keep separate tabs open. Assign a different timeline to each agent. Run `python .mittler/api.py talk.cut.json state` from the project folder to check the assigned scene. Assets and effects are shared.
 

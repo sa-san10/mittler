@@ -81,7 +81,8 @@ Suno の採用と動画生成先で必要な承認は人が行います。動画
 | 解析 | `analyze <クリップ> <種類> [--wait]`・`analyses [--wait]`（タイムラインに入れるのは編集画面） |
 | ステムを置く（Suno の audio-stems の WAV など） | `stems-place <音のクリップ> <WAV>…`（パートごとにミュートした音のトラック。名前はファイルの名前） |
 | 部品の置き場・キャラのプリセット・Blender のためた絵・ためたコマの絵 | `effects`・`effect-add <名前>`・`presets`・`preset-add <id> [--style 画風] [--as 作品のid] [--overwrite]`・`blender-clear <クリップ>`・`frame-cache [clear]`（書き出し・プレビュー・裏の係で描いてためたコマ。直した区間だけ描き直すので、ふつうは消さなくてよい。**書き出しもためた絵を使う**ので、エフェクトが鍵に入らないファイル（決まった場所の解析結果など）を作り直したら消すか、`export --no-cache`。エフェクトの書き方の「ためた絵」） |
-| 新しい作品（「＋ 新規」） | `new-project <親のフォルダ> <名前> [--title T] [--width W --height H --fps F --duration D] [--lang ja] [--no-git] [--no-open]` |
+| 新しい作品（「＋ 新規」→「新規プロジェクト」） | `new-project <親のフォルダ> <名前> [--title T] [--width W --height H --fps F --duration D] [--lang ja] [--no-git] [--no-open]` |
+| この作品に新しいシーンを追加 | `new-scene <ファイル名> [--title T] [--duration 秒] [--lang ja] [--no-open]`。開いている担当ファイルの保存済み設定を引き継ぎます。[セットリスト](../セットリスト.md) を参照してください。 |
 | **画面の見える操作**（作品は変えない） | `ui play`・`ui pause`・`ui seek <秒>`・`ui step <コマ>`・`ui select <クリップ>… [--seek]`・`ui select --none`・`ui select-track <トラック>`・`ui pane clip\|color\|meta`・`ui zoom <px/秒>`・`ui fit`・`ui scroll <秒>`・`ui lang en\|ja`・`ui open-export`・`ui open-master`・`ui close-export`・`ui reload`・`ui undo`・`ui redo`・`ui follow on\|off`・`ui state` |
 
 - **選択とオートの挙動**：`ui select` すると編集画面の `.mittler/state.json` とフックにもすぐ反映されます。`ui seek`・`ui select` の直後（3 秒）は、オートで再生位置を飛ばしません（頼んだ所が勝ちます）。

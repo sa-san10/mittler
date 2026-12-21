@@ -85,11 +85,13 @@ def tabs(d, a, b):
     def call(tl, *args):
         return json.loads(run(api, tl, *args, '--json'))
 
-    first = Server(a, d/'a.log', '', render_python=sys.executable)
+    # 作品内の保存先に全タブの中間画像が入る場合も、素材の変更と区別する。
+    env = {'MITTLER_CACHE_DIR': str(d/'scratch')}
+    first = Server(a, d/'a.log', '', render_python=sys.executable, env_overrides=env)
     try:
         assert call(d, 'status')['timeline'] == a.name
         scene(b, 'blue', 13, 0)
-        second = Server(b, d/'b.log', '', render_python=sys.executable)
+        second = Server(b, d/'b.log', '', render_python=sys.executable, env_overrides=env)
         try:
             assert '複数' in run(api, d, 'status', fail=True)
             assert call(a, 'status')['server'] != call(b, 'status')['server']
@@ -128,7 +130,32 @@ def tabs(d, a, b):
                 write(jobs/'job_demo.json', dict(id='job_demo', clip='shared_id', timeline=b.name, state='failed'))
                 assert call(a, 'status')['jobs'] == 0 and call(b, 'status')['jobs'] == 1
                 assert run(api, a, 'job-cancel', 'job_demo', fail=True)
-                setlist_button(pages[1], d, a, b)
+                # 他のタブだけが使う画像と書き出しの中間画像で、手前の DOM は作り直さない。
+                front, back = pages
+                front.evaluate("""() => {
+                    window.savedLane = document.querySelector('#laneList .clip');
+                    window.changeLog = [];
+                    const prev = window.MITTLER_ON_CHANGE;
+                    window.MITTLER_ON_CHANGE = kinds => { changeLog.push(...kinds); prev(kinds); };
+                }""")
+                before = back.evaluate('S.assetVer')
+                Image.new('RGB', (160, 90), 'blue').save(d/'blue.png', compress_level=0)
+                back.wait_for_function('v => S.assetVer > v', arg=before)
+                front.wait_for_function("() => changeLog.includes('asset')")
+                assert front.evaluate("savedLane.isConnected && !changeLog.includes('media')")
+                front.evaluate('changeLog.length = 0')
+                result = call(b, 'export', '--name', 'background', '--jobs', '1', '--wait')
+                assert result['ok'] and list((d/'scratch').rglob('*.png'))
+                # API 完了後、裏の画面が次のポーリングで完了を反映してから操作する。
+                back.wait_for_selector('#exportBtn:not(.busy)', state='attached')
+                setlist_button(back, d, a, b)
+                front.wait_for_timeout(500)
+                assert front.evaluate('savedLane.isConnected')
+                assert not set(front.evaluate('changeLog')) & {'timeline', 'media', 'proxy', 'proxy-dirty', 'asset', 'effect'}
+                # 担当の素材が実際に変わったときは読み直す。
+                Image.new('RGB', (160, 90), 'red').save(d/'red.png', compress_level=0)
+                front.wait_for_function("() => !savedLane.isConnected && changeLog.includes('media')")
+                print('OK background exports leave the other timeline intact, real media edits refresh', flush=True)
                 browser.close()
                 # 同名出力で互いの完成品・停止ファイル・キャッシュに干渉しない。
                 def export(t):

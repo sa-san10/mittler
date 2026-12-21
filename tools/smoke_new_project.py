@@ -139,7 +139,7 @@ with sync_playwright() as p:
         s1, _ = http('POST', '/api/new_project', {'parent': str(np_parent), 'id': 'no_token'})
         s2, _ = http('GET', '/api/new_project')
         check(s1 == 403 and s2 == 403 and not (np_parent / 'no_token').exists(), f'新規：トークンが無いと作れない・初めの値も返さない（{s1}・{s2}）')
-        pg.click('#newProjBtn'); pg.wait_for_selector('#newProjDlg #npId')
+        pg.click('#newProjBtn'); pg.click('#newProjDlg [data-n=project]'); pg.wait_for_selector('#newProjDlg #npId')
         check(pg.input_value('#npParent') == str(tlf.parent.parent) and pg.locator('#newProjDlg [data-n=pick]').count() == 0,
               f"新規：窓が開く。置く場所の初めは今の作品の親のフォルダ（{pg.input_value('#npParent')}）。VS Code の外なので「選ぶ…」は無い")
         pg.fill('#npParent', str(np_parent)); pg.fill('#npId', '日本語の名前'); pg.click('#newProjDlg [data-n=create]'); time.sleep(0.3)
@@ -162,9 +162,32 @@ with sync_playwright() as p:
               f"新規：もう中身があるフォルダ・奇数の大きさ・絶対パスでない場所は断る（{r2.get('error', '')[:30]}／{r3.get('error', '')[:30]}／{r4.get('error', '')[:30]}）")
         check(json.loads(tlf.read_text(encoding='utf-8')) == saved(pg) and pg.evaluate('window.MITTLER_EDITOR.file') == tlf.name, '新規：今開いている作品はそのまま')
         # Esc で閉じる・後ろのタイムラインのキーに効かない
-        pg.click('#newProjBtn'); pg.wait_for_selector('#newProjDlg #npId'); n_tr = pg.locator('#headList .head:not(.meta)').count()
+        pg.click('#newProjBtn'); pg.click('#newProjDlg [data-n=project]'); n_tr = pg.locator('#headList .head:not(.meta)').count()
         pg.keyboard.press('Delete'); pg.keyboard.press('Escape'); pg.wait_for_selector('#newProjDlg', state='detached')
         check(pg.locator('#headList .head:not(.meta)').count() == n_tr, '新規：窓は Esc で閉じる（窓の中のキーは後ろのタイムラインに効かない）')
+        before = tlf.read_bytes()
+        pg.click('#newProjBtn'); pg.click('#newProjDlg [data-n=scene]')
+        pg.click('#newProjDlg [data-n=choose]'); pg.click('#newProjDlg [data-n=scene]')
+        check(tlf.name in pg.inner_text('.npSource') and not pg.locator('#npParent').count(), 'シーン：元のファイル名が見え、保存先は固定')
+        pg.fill('#npId', tlf.name); pg.click('#newProjDlg [data-n=create]')
+        pg.wait_for_selector('#npErr:not(:empty)')
+        check('すでに' in pg.inner_text('#npErr') and tlf.read_bytes() == before, 'シーン：同名の元ファイルを上書きしない')
+        pg.fill('#npId', '漫才.cut.json'); pg.fill('#npName', '漫才 本編'); pg.fill('#npDur', '2.5')
+        check(pg.inner_text('#npFile') == '漫才.cut.json', 'シーン：日本語名と拡張子をそのまま使える')
+        pg.press('#npDur', 'Enter'); pg.wait_for_selector('#newProjDlg .dok')
+        new = tlf.with_name('漫才.cut.json')
+        scene = json.loads(new.read_text(encoding='utf-8'))
+        check(scene['name'] == '漫才 本編' and scene['duration'] == 2.5 and
+              all(scene[k] == first[k] for k in ('width', 'height', 'fps', 'root', 'settings', 'characters'))
+              and not scene['preview'] and not any(t['clips'] for t in scene['tracks'])
+              and not any(m['items'] for m in scene['meta']), 'シーン：設定だけ引き継いだ空のタイムライン')
+        check(tlf.read_bytes() == before and str(new) in pg.inner_text('#newProjDlg .dok'), 'シーン：元の作品はそのまま、ブラウザでは場所を表示')
+        pg.keyboard.press('Escape')
+        check(http('POST', '/api/new_scene', {'id': 'denied'})[0] == 403, 'シーン：トークンが必要')
+        for bad in ('', '../out', 'sub/name', 'NUL', 'C:out', '.cut.json'):
+            _, reply = http('POST', '/api/new_scene', {'id': bad}, token)
+            check(reply.get('ok') is False, f'シーン：無効なファイル名を拒否 {bad!r}')
+        new.unlink()
     finally:
         def _rm_ro(fn, pth, exc):  # git の読み取り専用のファイル（.git/objects）も消す
             import os, stat

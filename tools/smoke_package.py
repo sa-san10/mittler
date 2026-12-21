@@ -297,6 +297,17 @@ def part_server(ext, work, d, tl):
         else:
             check(not pr.get('characters') and pr.get('error'), f"配布版の既定では、キャラのプリセットは無い（理由：{str(pr.get('error'))[:50]}…）")
         part_fx_lib(srv, ext, d, tl)
+        # 配布物だけで新しいシーンを追加。編集済みの元ファイルや共有設定には触れない。
+        before = tl.read_bytes()
+        r = subprocess.run([PY, '-X', 'utf8', '.mittler/api.py', tl.name, 'new-scene', 'ジングル',
+                            '--duration', '3.5', '--no-open', '--json'], cwd=d, capture_output=True,
+                           text=True, encoding='utf-8', errors='replace', env=clean_env(), timeout=60)
+        added = d / 'ジングル.cut.json'
+        scene = json.loads(added.read_text(encoding='utf-8')) if added.exists() else {}
+        check(r.returncode == 0 and scene.get('duration') == 3.5 and tl.read_bytes() == before
+              and scene.get('settings') == json.loads(before).get('settings')
+              and not any(t['clips'] for t in scene['tracks']) and not scene['preview'],
+              f"new-scene で作品の設定を引き継いだ空のシーンを追加（{r.stderr[-120:]}）")
     finally:
         code = srv.quit()
     check(code == 200 and not (d / '.mittler' / 'server.json').exists(), '/api/quit で止まり、server.json を消す')

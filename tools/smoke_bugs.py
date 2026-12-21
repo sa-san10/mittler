@@ -812,9 +812,17 @@ const up = port => new Promise(ok => { const q = http.get({ host: '127.0.0.1', p
   out.ports = [port(a.webview.html), port(b.webview.html)];
   out.up = await up(+out.ports[0]);
   const other = path.join(path.dirname(tl), 'second.cut.json');
-  require('fs').copyFileSync(tl, other);
   const c = panel();
-  await provider.resolveCustomTextEditor({ uri: { fsPath: other } }, c);
+  fake.commands.executeCommand = async (command, uri, type, options) => {
+    out.sceneTab = command === 'vscode.openWith' && uri.fsPath === other && type === 'mittler.timeline' && options.preview === false;
+    await provider.resolveCustomTextEditor({ uri }, c);
+  };
+  const token = /token=([a-z0-9]+)/i.exec(a.webview.html)[1];
+  const response = await fetch('http://127.0.0.1:' + out.ports[0] + '/api/new_scene', {
+    method: 'POST', headers: { 'X-Mittler-Token': token }, body: JSON.stringify({ id: 'second', duration: 1.5 })
+  });
+  const created = await response.json();
+  out.created = created.ok && created.opened === 'vscode' && created.timeline === other;
   const port2 = port(c.webview.html);
   out.separate = !!port2 && port2 !== out.ports[0] && await up(+port2);
   c.dispose();
@@ -834,6 +842,7 @@ const up = port => new Promise(ok => { const q = http.get({ host: '127.0.0.1', p
     ports = res.get('ports') or [None, None]
     check(ports[0] and ports[0] == ports[1], f'B16-8 同じタイムラインを同時に 2 つ開いても、サーバーは 1 つ（ポート {ports}）')
     check(res.get('separate'), 'B16-8 同じフォルダの別ファイルは独立したサーバーで開く')
+    check(res.get('created') and res.get('sceneTab'), 'B16-8 新しいシーンを同じ作品の別タブに固定して開く')
     check(res.get('up') and res.get('upAfterOne') and res.get('upAfterBoth') is False, f"B16-8 片方を閉じてもサーバーは残り、両方閉じたら止まる（{[res.get(k) for k in ('up', 'upAfterOne', 'upAfterBoth')]}）")
     # 1・5・6. サーバー：/project/%E0 は 400／仕上げの段に入ってからの「止める」は「できた」になる（.cancel を残さない）／再生用の動画づくりは止められる
     stub = d / 'stub'; stub.mkdir(exist_ok=True)

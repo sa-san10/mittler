@@ -185,7 +185,11 @@ function start(opts) {
   const tl0 = readTimeline();
   if (!NAMES.formatOk(tl0.format)) throw KE('srv.badFormat', { f: tl0.format || $t('srv.none') });
   const scope = NAMES.timelineScope(timelineFile);
-  const cacheRoot = () => path.join(NAMES.cacheRoot(project, cacheEnv), scope);
+  // 作品内にキャッシュの保存先を指定しても、全シーンの中間ファイルを素材と区別する。
+  const projectCache = NAMES.cacheRoot(project, cacheEnv);
+  const cacheRoot = () => path.join(projectCache, scope);
+  const watchKey = s => process.platform === 'win32' ? s.toLowerCase() : s;
+  const cachePrefix = watchKey(path.relative(project, projectCache).split(path.sep).join('/')) + '/';
   const workDir = path.join(project, 'work', scope);
   const outputDir = path.join(project, 'output', scope);
   // このサーバーが起動した、時間のかかる子のプロセス（🔬 解析・TTS・再生用の動画・動画の音の取り出し）。サーバーを止めるとき（ウィンドウの再読み込み・/api/quit）に一緒に止める。
@@ -252,7 +256,10 @@ function start(opts) {
         if (e.name.startsWith('.') || e.name === '__pycache__' || e.name === 'rejected') continue;
         if (/\.(raw|tmp)\.wav$/i.test(e.name)) continue;  // セリフの速さを変える前の音（tools/tts_gen.py の raw_of）・作りかけ：素材の窓に出さない
         const f = path.join(d, e.name);
-        if (e.isDirectory()) { await walk(f, depth + 1); continue; }
+        if (e.isDirectory()) {
+          if (path.relative(projectCache, f) !== '') await walk(f, depth + 1);
+          continue;
+        }
         let st; try { st = await fs.promises.stat(f); } catch (er) { continue; }
         const ext = path.extname(e.name).toLowerCase(), rel = path.relative(root, f).split(path.sep).join('/');
         const it = { path: rel, name: e.name, bytes: st.size };
@@ -1644,7 +1651,7 @@ function start(opts) {
       mediaRevision++;
       if (proxyBase && proxyBase.hash) saveProxyBase(proxyBase.proxy, null);
     }
-    if (['timeline', 'effect', 'media', 'asset'].includes(kind)) bakeStop(kind);  // 裏で描いているものは古い絵になるので止める（編集画面がまた頼む）
+    if (['timeline', 'effect', 'proxy-dirty'].includes(kind)) bakeStop(kind);
     pending.add(kind); clearTimeout(debounce);
     debounce = setTimeout(() => { const kinds = [...pending]; pending.clear(); for (const c of clients) c.write(`event: change\ndata: ${JSON.stringify({ kinds })}\n\n`); }, 120);
   }
@@ -1673,17 +1680,23 @@ function start(opts) {
       // （Claude が tools/mittler_api.py で頼んだものも。前は開いたときと、その画面で頼んだときしか見に行かなかったので、AI の側から置きかえても画面に出なかった）
       if (/^work\/jobs\/job_[^/]+\.json$/.test(n)) return contentChanged(path.join(project, name)) ? notify('jobs') : undefined;
       // 書き出し・作業ファイルでは読み直さない（Windows はフォルダ自体の変更 'work' も届く）
-      if (IGNORE.has(n.split('/')[0]) || n.endsWith('.tmp') || /\.setlist\.json$/i.test(n)) return;
+      const key = watchKey(n);
+      if (IGNORE.has(key.split('/')[0]) || key.startsWith(cachePrefix) || /\.(tmp|part|setlist\.json)$/i.test(n)) return;
       // 素材の根 base/（偽マリアMV の書き出しの入力。マスクなど2万近いファイル）の変化では知らせない（前からの動き）
       if (n.split('/')[0] === 'base') return;
       const full = path.resolve(project, name);
       if (path.relative(timelineFile, full) === '') return checkTimeline();
       if (/\.cut\.json$/i.test(n) || !contentChanged(full)) return;
-      const kind = /^effects\/.+\.py$/i.test(n) ? 'effect' : n === 'characters.json' ? 'characters' : 'asset';
-      notify(kind);
-      // 絵・動画のファイル（同じ名前で上書きされたときも）：編集画面がサムネ・テイクの絵・プレビューを描き直す（描画サーバーは自分で更新時刻を見る）
-      if (kind === 'asset' && MEDIA_EXT.test(n)) notify('media');
-      if (kind === 'asset' && (MEDIA_EXT.test(n) || /\.(wav|mp3|m4a|ogg|flac|aac)$/i.test(n)) && usesMedia(n)) notify('proxy-dirty');
+      if (/^effects\/.+\.py$/i.test(n)) return notify('effect');
+      if (key === 'characters.json') return notify('characters');
+      // 一覧は作品共通。タイムライン・テイク・プレビューの再描画は、その素材を使うタブだけ。
+      const visual = MEDIA_EXT.test(n);
+      if (!visual && !/\.(wav|mp3|m4a|ogg|flac|aac|ttf|otf|ttc)$/i.test(n)) return;
+      notify('asset');
+      if (usesMedia(n)) {
+        if (visual) notify('media');
+        notify('proxy-dirty');
+      }
     });
   } catch (e) { console.error('[mittler] watch failed', e.message); }
 
@@ -2177,21 +2190,27 @@ function start(opts) {
         try { const dir = await opts.pickFolder(String(q.start || path.dirname(project))); return send(res, 200, { ok: !!dir, dir: dir || '' }); }
         catch (e) { return send(res, 200, { ok: false, error: E(e) }); }
       }
-      if (p === '/api/new_project' && req.method === 'POST') {
+      if ((p === '/api/new_project' || p === '/api/new_scene') && req.method === 'POST') {
         const q = JSON.parse((await readBody(req, 1 << 16)).toString('utf8'));
-        const parent = String(q.parent || '').trim(), id = String(q.id || '').trim();
+        const scene = p === '/api/new_scene';
         try {
-          if (!parent || !path.isAbsolute(parent)) throw KE('srv.np.abs');
-          if (!fs.existsSync(parent) || !fs.statSync(parent).isDirectory()) throw KE('srv.np.noParent', { dir: parent });
-          if (!id) throw KE('srv.np.noId');
-          // lang：ひな形の名前（トラック・字幕など）の言葉。「＋ 新規」は画面の言葉を送る（無ければサーバーの言葉）
-          const o = { dir: path.join(parent, id), title: String(q.title || '').trim() || id, lang: I18N.norm(q.lang || lang) };
-          for (const k of ['width', 'height', 'fps', 'duration']) if (q[k] != null && q[k] !== '') o[k] = q[k];
-          if (q.git === false) o.git = false;
-          const r = require('../tools/new_project').create(o);  // 名前・空のフォルダ・大きさの確かめは create() がする
-          lastNewProject = r.dir; log(`新しい作品を作った: ${r.dir}（git: ${r.git}）`);
+          const maker = require('../tools/new_project');
+          const o = { title: String(q.title || '').trim(), duration: q.duration, lang: I18N.norm(q.lang || lang) };
+          let r;
+          if (scene) {
+            r = maker.createScene(project, readTimeline(), { ...o, id: q.id });
+            log(`シーンを追加した: ${r.timeline}`);
+          } else {
+            const parent = String(q.parent || '').trim(), id = String(q.id || '').trim();
+            if (!parent || !path.isAbsolute(parent)) throw KE('srv.np.abs');
+            if (!fs.existsSync(parent) || !fs.statSync(parent).isDirectory()) throw KE('srv.np.noParent', { dir: parent });
+            if (!id) throw KE('srv.np.noId');
+            r = maker.create({ ...o, dir: path.join(parent, id), width: q.width, height: q.height, fps: q.fps, git: q.git });
+            log(`新しい作品を作った: ${r.dir}（git: ${r.git}）`);
+          }
+          lastNewProject = r.dir;
           let opened = 'none';
-          if (opts.openProject && q.open !== false) { try { await opts.openProject(r); opened = 'vscode'; } catch (e) { log('新しい作品を開けない: ' + (e.message || e)); r.notes.push($t('srv.np.openFail', { err: String(e.message || e) })); } }
+          if (opts.openProject && q.open !== false) { try { await opts.openProject(r, scene); opened = 'vscode'; } catch (e) { log('タイムラインを開けない: ' + (e.message || e)); r.notes.push($t('srv.np.openFail', { err: String(e.message || e) })); } }
           return send(res, 200, { ok: true, dir: r.dir, timeline: r.timeline, git: r.git, notes: r.notes, opened });
         } catch (e) { return send(res, 200, { ok: false, error: E(e) }); }
       }

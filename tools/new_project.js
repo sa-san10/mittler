@@ -39,14 +39,9 @@ async function isEmpty(dir) {
 
 const today = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 
-// o: { dir, inPlace（開いているフォルダに作る）, title, width, height, fps, duration, git（既定 true）, lang（'en'・'ja'。既定 'en'） } → { dir, timeline, files, git, notes }
-// 断る理由は鍵つきの例外（メッセージは日本語。サーバーは画面の言葉に直して返す）
-function create(o) {
+// 作品の初期タイムラインと追加シーンで同じ空のトラック・メタデータを使う。
+function emptyTimeline(o) {
   const lang = I18N.norm(o.lang), KE = I18N.keyedError;
-  const dir = path.resolve(o.dir), id = path.basename(dir);
-  if (!ID_RE.test(id)) throw KE('np.err.id', { id });
-  const others = (o.inPlace || fs.existsSync(dir)) ? fs.readdirSync(dir).filter(n => !IGNORE.has(n)) : [];
-  if (others.length) throw KE('np.err.notEmpty', { dir, list: others.slice(0, 5).join('、') + (others.length > 5 ? ' …' : '') });
   // 大きさ・fps・長さ：作る前に確かめる（前は --width abc が width: null になり、奇数の大きさは書き出しのときに分かりにくいエラーで落ちた）
   const nums = {};
   for (const k of ['width', 'height', 'fps', 'duration']) {
@@ -56,7 +51,38 @@ function create(o) {
     if ((k === 'width' || k === 'height') && (!Number.isInteger(v) || v % 2)) throw KE('np.err.even', { k, v: o[k] });
     nums[k] = v;
   }
-  const title = o.title || id, date = today();
+  const tl = JSON.parse(fs.readFileSync(path.join(TEMPLATE, 'project.cut.json'), 'utf8'));
+  const dict = I18N.load()[lang];
+  for (const x of [...tl.tracks, ...tl.meta]) x.name = dict['tpl.' + x.id] ?? x.name;
+  return Object.assign(tl, nums, { name: o.title, created: today() });
+}
+
+// 作品直下に新しいファイルを一つだけ作る。既存の作品の初期化・Git 操作は行わない。
+function createScene(dir, source, o) {
+  const id = typeof o.id === 'string' ? o.id.trim().replace(/\.cut\.json$/i, '') : '';
+  if (!id || /^[.\s-]|[.\s]$|[<>:"/\\|?*\x00-\x1f]/.test(id) ||
+      /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(\.|$)/i.test(id)) throw I18N.keyedError('np.badScene');
+  const name = id + '.cut.json', timeline = path.join(dir, name);
+  const tl = emptyTimeline({ title: String(o.title || '').trim() || id, lang: o.lang,
+    width: source.width, height: source.height, fps: source.fps, duration: o.duration });
+  for (const key of ['root', 'characters', 'settings']) if (source[key] != null) tl[key] = source[key];
+  // 同名の追加が別タブと重なっても、先に作ったファイルを上書きしない。
+  try { fs.writeFileSync(timeline, JSON.stringify(tl, null, 1) + '\n', { flag: 'wx' }); }
+  catch (e) {
+    if (e.code === 'EEXIST') throw I18N.keyedError('np.sceneExists', { name });
+    throw e;
+  }
+  return { dir, timeline, notes: [] };
+}
+
+// o: { dir, inPlace（開いているフォルダに作る）, title, width, height, fps, duration, git（既定 true）, lang（'en'・'ja'。既定 'en'） } → { dir, timeline, files, git, notes }
+function create(o) {
+  const lang = I18N.norm(o.lang), KE = I18N.keyedError;
+  const dir = path.resolve(o.dir), id = path.basename(dir);
+  if (!ID_RE.test(id)) throw KE('np.err.id', { id });
+  const others = (o.inPlace || fs.existsSync(dir)) ? fs.readdirSync(dir).filter(n => !IGNORE.has(n)) : [];
+  if (others.length) throw KE('np.err.notEmpty', { dir, list: others.slice(0, 5).join('、') + (others.length > 5 ? ' …' : '') });
+  const title = o.title || id, tl = emptyTimeline({ ...o, title }), date = tl.created;
   // 既存の設定を読めないときは、作品のファイルを書き始める前に止める。
   const claude = path.join(dir, '.claude'), sp = path.join(claude, 'settings.json');
   const settingsStat = fs.lstatSync(sp, { throwIfNoEntry: false });
@@ -86,14 +112,6 @@ function create(o) {
   const put = (rel, text) => { const f = path.join(dir, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text, 'utf8'); files.push(rel.split(path.sep).join('/')); };
 
   fs.mkdirSync(dir, { recursive: true });
-  // タイムライン：テンプレート（そのまま読める空の cut.json）に値を入れる
-  const tl = JSON.parse(fs.readFileSync(path.join(TEMPLATE, 'project.cut.json'), 'utf8'));
-  tl.name = title;
-  // トラック・メタデータの段の名前：作る言葉で（辞書の tpl.<id>。無い id はひな形のまま）。日本語はひな形と同じ
-  const tpl = k => { const d = I18N.load(); return d[lang] && d[lang][k] != null ? I18N.tr(lang, k) : null; };
-  for (const x of [...(tl.tracks || []), ...(tl.meta || [])]) { const n = tpl('tpl.' + x.id); if (n != null) x.name = n; }
-  Object.assign(tl, nums);
-  tl.created = date;
   put(timelineName, JSON.stringify(tl, null, 1) + '\n');
   put('characters.json', fs.readFileSync(path.join(TEMPLATE, 'characters.json'), 'utf8'));
   put('pronunciation.json', fs.readFileSync(path.join(TEMPLATE, 'pronunciation.json'), 'utf8'));  // 読み辞書（Gemini TTS。足すのはユーザーが言ったときだけ）
@@ -147,4 +165,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { create, isEmpty, HOOK_CMD, isHook };
+module.exports = { create, createScene, isEmpty, HOOK_CMD, isHook };

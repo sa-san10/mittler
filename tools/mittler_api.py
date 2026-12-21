@@ -80,6 +80,7 @@
   blender-clear <クリップ>                  Blender の 3D のためた絵を消す
   frame-cache [clear]                      書き出し・プレビューでためたコマの絵（work/cache/frames）の数と大きさ／全部消す
   new-project <置く親のフォルダ> <名前> [--title T] [--width W --height H --fps F --duration D] [--lang ja|en] [--no-git] [--no-open]
+  new-scene <ファイル名> [--title T] [--duration 秒] [--lang ja|en] [--no-open]   この作品に空のシーンを追加
                                           新しい作品（編集画面の「＋ 新規」と同じ。VS Code の中なら開く）
 ■ 🎵 Suno（Suno を呼ぶのは AI。採用＝クレジットの OK は人）
   music [--pending] [--json] / music-take <クリップ> --sidecar <JSON> | --take t<n> --src <音>
@@ -732,6 +733,11 @@ def main():
         r = api.call('/api/fcache', {'clear': clear})
         out(a, r, (f"ためたコマの絵を消した：{r.get('frames')} 枚" if clear else f"ためたコマの絵：{r.get('frames')} 枚・{(r.get('bytes') or 0) / (1 << 20):.0f} MB")
             if r.get('ok') else None)
+    if cmd == 'new-scene':
+        need(1, 'new-scene <ファイル名> [--title T] [--duration 秒] [--no-open]')
+        r = api.call('/api/new_scene', {'id': A[0], 'title': a.title, 'duration': a.duration,
+                                        'lang': a.lang, 'open': not a.no_open}, timeout=180)
+        out(a, r, f"追加した：{r.get('timeline')}（開いた {r.get('opened')}）" if r.get('ok') else None)
     if cmd == 'new-project':
         need(2, 'new-project <置く親のフォルダ> <名前> [--title T] …')
         body = {'parent': str(Path(A[0]).resolve()), 'id': A[1], 'title': a.title, 'open': not a.no_open}

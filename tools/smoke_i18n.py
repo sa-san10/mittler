@@ -310,7 +310,10 @@ def scenes(pg, shot=None, emo=None):
     step('09 tools', multi)
 
     def newp():
-        pg.click('#newProjBtn'); take('10 new project', 500); pg.keyboard.press('Escape')
+        pg.click('#newProjBtn'); take('10 new', 500)
+        pg.click('#newProjDlg [data-n=scene]'); take('10a new scene', 200)
+        pg.click('#newProjDlg [data-n=choose]'); pg.click('#newProjDlg [data-n=project]')
+        take('10b new project', 200); pg.keyboard.press('Escape')
     step('10 new project', newp)
 
     def code():

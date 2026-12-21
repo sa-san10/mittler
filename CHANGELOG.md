@@ -3,6 +3,17 @@
 Notable changes to Mittler. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions before 0.9.0 were development builds used by the author and were not published; they are summarized here so the history of each feature is visible.
 
+## [0.15.0] (alpha) - 2026-12-21
+
+### Added
+- Choose **New project** or **Add a scene to this project** from the editor's **＋ New** button. New scenes open in a separate VS Code tab with empty tracks and the current scene's project settings.
+- Agents can create the same empty timeline with `new-scene`. Existing files are never overwritten.
+
+## [0.14.3] (alpha) - 2026-12-21
+
+### Fixed
+- Background exports no longer rebuild other timelines when a custom cache is inside the project. Changes to unused media update the asset list without refreshing the preview or interrupting background rendering.
+
 ## [0.14.2] (alpha) - 2026-12-21
 
 ### Changed
