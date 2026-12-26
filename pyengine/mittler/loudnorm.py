@@ -40,7 +40,7 @@ def _sha(p):
     return h.hexdigest()
 
 
-def normalize(wav, movie, out, cfg, bitrate='192k', ffmpeg='ffmpeg'):
+def normalize(wav, movie, out, cfg, bitrate='192k', ffmpeg='ffmpeg', *, clock=()):
     wav, movie, out = Path(wav), Path(movie), Path(out)
     I, TP, LRA = cfg.get('I', -16), cfg.get('TP', -2), cfg.get('LRA', 11)
     commands = []
@@ -94,11 +94,12 @@ def normalize(wav, movie, out, cfg, bitrate='192k', ffmpeg='ffmpeg'):
         flt = (f'loudnorm=I={I}:TP={tp}:LRA={LRA}:measured_I={first["input_i"]}'
                f':measured_TP={first["input_tp"]}:measured_LRA={first["input_lra"]}'
                f':measured_thresh={first["input_thresh"]}:offset={first["target_offset"]}:linear=true:print_format=json')
+        flt += f",aresample={original['rate']},apad,atrim=end_sample={original['frames']}"
         proc = run(['-y', '-i', wav, '-af', flt, '-ar', original['rate'], '-c:a', 'pcm_s16le', norm])
         processing = json.loads(re.findall(r'\{\s*"input_i".*?\}', proc.stderr.decode('utf-8', errors='replace'), re.S)[-1])
         final_pcm = pcm_info(norm)
         after = measure(norm, tp)
-        run(['-y', '-i', movie, '-i', norm, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', bitrate, '-movflags', '+faststart', out])
+        run(['-y', '-i', movie, '-i', norm, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', bitrate, *clock, '-movflags', '+faststart', out])
         aac = measure(out, tp)
         if old_v is None:
             old_v = run(['-v', 'error', '-i', movie, '-map', '0:v:0', '-c:v', 'copy', '-f', 'hash', '-hash', 'sha256', '-']).stdout

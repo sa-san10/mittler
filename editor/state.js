@@ -30,6 +30,7 @@
         .map(it => ({ kind: m.kind, name: m.name, start: it.start, end: it.end, text: it.text || it.label || '', who: it.who }))),
       view: (() => { const wr = $('lanesWrap'); return wr ? { from: r3(wr.scrollLeft / S.pps), to: r3((wr.scrollLeft + wr.clientWidth) / S.pps) } : null; })(),
       unsaved: !!(S.saveTimer || S.saving),
+      export_locked: S.exportLocked,
       // 止めていて、今のタイムラインで描いた1コマが出ているときだけ、その絵をサーバーが current_frame.jpg に書く
       frame_t: !S.playing && S.exactT != null && Math.abs(S.exactT - snapFrame(t)) < 1e-6 && S.shownVer === S.ver ? S.exactT : null,
     };

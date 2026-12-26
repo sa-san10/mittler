@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#13151a">
+<title>Mittler Preview</title>
+<link rel="stylesheet" href="preview.css">
+<script defer src="preview.js"></script>
+</head>
+<body>
+<main>
+  <header><b>Mittler <span>Preview</span></b><small id="status" data-t="read"></small><button id="settings" data-icon="settings"></button></header>
+  <nav id="tabs"></nav>
+  <section id="stage">
+    <video id="movie" playsinline preload="auto" disablepictureinpicture></video>
+    <img id="still" alt="" hidden>
+    <span id="note"></span>
+  </section>
+  <input type="range" id="seek" min="0" max="1" step="any" value="0">
+  <section id="transport" inert>
+    <div class="clock"><output id="now">00:00.000</output> / <span id="total"></span></div>
+    <div class="keys">
+      <button id="first" data-icon="skip-back"></button>
+      <button id="prev" data-icon="step-back"></button>
+      <button id="play" data-icon="play"></button>
+      <button id="next" data-icon="step-forward"></button>
+      <button id="last" data-icon="skip-forward"></button>
+    </div>
+  </section>
+  <section id="timeline" inert>
+    <div id="scale"><button id="zoomOut">−</button><button id="zoomIn">+</button></div>
+    <div id="ruler"></div>
+    <div id="rows"></div>
+    <div id="needle"></div>
+  </section>
+  <footer id="detail"><div data-t="hint"></div></footer>
+</main>
+<dialog id="menu">
+  <h2 data-t="settings"></h2>
+  <p id="name"></p>
+  <button id="stop" data-t="stop"></button>
+  <button id="all" data-t="all"></button>
+  <button id="close" data-t="close"></button>
+</dialog>
+<div id="portrait" data-t="portrait"></div>
+<div id="end" data-t="ended" hidden></div>
+</body>
+</html>

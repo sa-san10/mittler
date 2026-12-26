@@ -191,6 +191,7 @@
     if (jobs.some(j => ['queued', 'running', 'waiting'].includes(j.state))) pollTm = setTimeout(pollJobs, 2000);
   }
   function applyJob(j) {
+    if (S.exportLocked) return;
     const f = findClip(j.clip); if (!f) return;
     const c = f.clip;
     if (j.kind === 'video') {
@@ -236,6 +237,7 @@
   setTimeout(pollJobs, 1500);  // 開いたとき：終わっていてまだ入れていないものを入れる
   // ジョブのファイルが変わった（Claude が mittler_api.py で頼んだものも）→ 見に行って、できたものをテイクに入れる。
   // 絵・動画のファイルが変わった（同じ名前の上書きも）→ 予定のクリップを選んでいれば、欄を描き直して新しい絵を出す（2026-10-31）
+  window.addEventListener('mittler-unlocked', pollJobs);
   const prevChange = window.MITTLER_ON_CHANGE;
   window.MITTLER_ON_CHANGE = kinds => {
     if (prevChange) prevChange(kinds);

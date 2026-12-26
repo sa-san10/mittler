@@ -18,10 +18,13 @@
 - `extension.js` はファイルごとにサーバーを共有し、最後のビューが閉じた時だけ終了します。操作先は `tools/mittler_api.py` が担当ファイル名と `server.json` を照合して決めます。
 - `server/names.js` と `pyengine/mittler/names.py` が同じ規則で状態・作業・出力の場所を決定します。`primary.json` に従来の場所を使うファイル名を固定します。初回から複数あり旧状態がなければ全件を分けます。分離先は `cuts/<ファイル名のハッシュ>/` です。ファイル名の変更は別のタイムラインとして扱います。
 - 作品共通の環境情報と中継、素材とエフェクト、生成の実行キューは共有です。ジョブの一覧と操作は `timeline` で絞ります。画面の状態、書き込み、受け取り待ち、再生用動画、キャッシュ、停止要求はタイムライン別です。
-- [セットリスト](セットリスト.md) は `pyengine/mittler/setlist.py` が検証し、通常の動画描画を使って各参照を1回だけ実行します。FFmpeg で映像と音声を別々の順序表から読み、完成した MP4 を移動します。
+- [セットリスト](セットリスト.md) は `pyengine/mittler/setlist.py` が検証し、同じシーンは1回だけ描画します。分割描画と番組の結合には共通の `pyengine/mittler/timing.py` を使います。累積コマ数から各区間の開始・終了時刻を求め、FFmpeg の concat に差分を指定します。映像は再圧縮せず、B フレームの表示順を保って PTS・DTS・各コマの長さをそろえます。音声は同じ順序で累積コマ数に合わせた 48 kHz の PCM を FFmpeg に渡し、番組全体を AAC にします。検証に通った MP4 を出力先に移動します。
 - `editor/export.js` は `GET /api/setlists` で作品直下の候補を取り、`POST /api/export` に `setlist`・`name`・`jobs` を渡します。進捗と中止は通常書き出しと共通で、停止ファイルは実行ごとに分けます。番組はタブを問わず作品の `output/` に保存します。
+- UI 編集ロックは `POST /api/export` の `lock`（既定 `true`）で選びます。`server/export_lock.js` と直接実行時の `pyengine/mittler/export_lock.py` は作品の状態フォルダの `export-locks/` に実行ごとの対象シーンを記録します。各タブは自分のシーンに対応する実行を集計し、`export-lock` イベントで画面に知らせます。`GET /api/export-lock` で状態を確認し、`POST /api/export-lock` に `{"locked":false}` または `{"locked":true}` を渡すとそのタブだけ切り替わります。タイムライン自体や編集 API の書き込み権限は変えません。
 
 ## プロセスの関係
+
+[Webプレビュー](Webプレビュー.md) は独立した Node プロセスです。`server/web_control.js` がエディタまたは CLI からローカル制御用ポート（127.0.0.1 の 47381）に接続します。`server/web_server.js` は Tailscale IPv4（未接続時はループバック）の自動割り当てポートで、起動ごとに変わる URL から `editor/web/` の画面と登録済みのシーンを配ります。`server/web_scene.js` がタイムラインから表示用データを抜き出し、再生用動画の範囲読み込みと静止画用の独立した描画プロセスを管理します。端末状態はメモリに保ち、編集サーバーのトークンや状態ファイルを使いません。
 
 ```
 VS Code ── extension.js ──（Webview の iframe）──▶ 編集画面 editor/（ブラウザで開いても同じ）

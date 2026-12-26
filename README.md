@@ -31,6 +31,10 @@ Mittler does not run in folders that VS Code has not trusted (Restricted Mode). 
 
 ## What It Can Do
 
+**Web preview** opens a portrait, read-only player over Tailscale. Scan the QR code in the editor or run `python .mittler/api.py talk.cut.json web-preview start`. Select a clip on the phone, then use `web-preview state --frame` to check the selection and paused image. Anyone with network access and the link can view and stop all shared scenes. [Web preview guide (Japanese)](docs/Webプレビュー.md)
+
+If the page times out, check that both devices are on the same tailnet. On the Windows PC hosting the preview, right-click the Tailscale tray icon and check [Allow incoming connections](https://tailscale.com/docs/features/client/manage-preferences?tab=windows). This setting applies to all incoming connections permitted by your tailnet policy.
+
 For detailed controls and workflows, see [docs/スターターガイド（人間用）.md](docs/スターターガイド（人間用）.md) (Japanese).
 
 - **Preview and playback**
@@ -122,6 +126,8 @@ Choose **＋ New → Add a scene to this project**. Enter a file name and durati
 Double-click each `*.cut.json` in VS Code to keep separate tabs open. Assign a different timeline to each agent. Run `python .mittler/api.py talk.cut.json state` from the project folder to check the assigned scene. Assets and effects are shared.
 
 Save `{"items":[{"cut":"jingle.cut.json"},{"cut":"talk.cut.json"},{"cut":"jingle.cut.json"}]}` as `program.setlist.json` beside the timelines. Use the same frame size, frame rate and color settings. Save all scenes, click **Export setlist** next to **Export** (the film icon on narrow screens), select the setlist and click **Export**. FFmpeg joins scenes in order. Repeated scenes render once per export.
+
+During export, Mittler locks editing in the affected tabs by default. You can still play, seek and cancel. Choose **Unlock** above a timeline to edit that scene, clear the checkbox before exporting or use `--no-lock` on the command line. Changes during export can affect the output or stop the job. The lock only covers the editor UI. Agents can still change files and shared assets.
 
 From the command line, run `python .mittler/engine.py setlist program.setlist.json --check` to validate the list, then omit `--check` to export `output/program.mp4`. See the [setlist guide (Japanese)](docs/セットリスト.md).
 

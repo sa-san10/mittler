@@ -8,6 +8,7 @@
 ■ 状態
   複数の .cut.json があるときは作品フォルダの代わりにファイルを指定（python .mittler/api.py talk.cut.json status）。
   state                                   指定した編集画面の状態と保存先（閉じていても参照可）
+  web-preview start|list|state|stop [--all]   スマホの閲覧専用プレビュー。state --frame で表示画像を取得
   status                                  サーバーが動いているか・ジョブ係・ジョブの数
   jobs                                    生成のジョブの一覧
   connectors                              名前で頼めるカスタムコネクタの一覧
@@ -40,7 +41,9 @@
                                           （前の版で作った、元の音の無いテイクは変わらない＝作り直すと効く）
   subs-from-lines [<セリフ>…]              セリフから字幕を作る（前に作った字幕は時間を合わせ直す。手で直した文はそのまま）
 ■ 書き出し
-  export [--step 2|4] [--scale 0.5|0.25] [--from S] [--to E] [--name N] [--jobs N] [--no-proxy] [--no-cache] [--wait]
+  export [--step 2|4] [--scale 0.5|0.25] [--from S] [--to E] [--name N] [--jobs N] [--no-proxy] [--no-cache] [--no-lock] [--wait]
+  export --setlist FILE.setlist.json [--name N] [--jobs N] [--no-lock] [--wait]
+  export-lock status|on|off  書き出し中のこのシーンの UI 編集ロックを確認・設定・解除
                                           書き出し（--step：下書き＝コマを間引く）。既定は窓の初めの値（最終・全部・作品の名前と日時・プレビューに使う）
   master [--upscale none|anime|real] [--force] [--fresh] [--jobs N] [--from S] [--to E] [--name N] [--wait]
                                           マスター書き出し（画質を言わなければ、マスターの窓で選ばれている画質）
@@ -333,12 +336,56 @@ def gen_image(a, proj, tlf):
     out(a, r, None if not ok else f"できた：{r['out']}（{engine}{' ' + str(info.get('model')) if info.get('model') else ''} {info.get('width')}×{info.get('height')}）\n{CHECK_IMAGE}")
 
 
+def web_preview(a, timeline):
+    import base64
+    import shutil
+    import tempfile
+
+    if len(a.args) != 1 or a.args[0] not in ('start', 'stop', 'list', 'state'):
+        die('web-preview start|list|state|stop')
+    action = a.args[0]
+    if action != 'list' and not timeline:
+        die('対象の .cut.json を指定してください')
+    code = Path(os.getenv('LOCALAPPDATA', '')) / 'Programs/Microsoft VS Code/Code.exe'
+    node = str(code) if code.is_file() else shutil.which('node')
+    if not node:
+        die('VS Code / Node.js が見つかりません')
+    script = Path(__file__).resolve().parent.parent / 'server/web_control.js'
+    cmd = [node, str(script), 'stop-all' if action == 'stop' and a.all else action, str(timeline or '')]
+    if action == 'state' and a.frame:
+        cmd.append('image')
+    env = dict(os.environ, ELECTRON_RUN_AS_NODE='1')
+    if action == 'start':
+        try:
+            settings = json.loads((state_dir(timeline.parent) / 'env.json').read_text(encoding='utf-8'))
+            if settings.get('render_python'):
+                env['MITTLER_WEB_PYTHON'] = settings['render_python']
+                env['MITTLER_WEB_FFMPEG_DIR'] = settings.get('ffmpeg_dir') or ''
+        except (OSError, ValueError):
+            pass
+    result = subprocess.run(cmd, env=env, capture_output=True,
+                            timeout=25, encoding='utf-8', errors='replace')
+    if result.returncode:
+        die(result.stderr.strip() or 'Web Preview')
+    data = json.loads(result.stdout)
+    if not data.get('ok'):
+        die('Web Preview の操作に失敗しました。タイムラインと起動環境を確認してください')
+    for viewer in data['viewers']:
+        jpeg = viewer.pop('jpeg', None)
+        if jpeg:
+            with tempfile.NamedTemporaryFile(prefix='mittler-web-', suffix='.jpg', delete=False) as f:
+                f.write(base64.b64decode(jpeg, validate=True))
+                viewer['frame_image'] = f.name
+    print(json.dumps(data, ensure_ascii=False, indent=None if a.json else 1))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('project')
     ap.add_argument('cmd')
     ap.add_argument('args', nargs='*')
     ap.add_argument('--json', action='store_true', help='結果を JSON で出す')
+    ap.add_argument('--frame', action='store_true', help='web-preview state の表示画像を一時フォルダに保存')
     ap.add_argument('--wait', action='store_true', help='終わるまで待つ（進み具合は標準エラー）')
     ap.add_argument('--pending', action='store_true', help='music：生成待ち・採用待ちだけ')
     ap.add_argument('--sidecar', default='', help='music-take：Suno の情報の JSON（素材の根からの相対パス）')
@@ -355,6 +402,8 @@ def main():
     ap.add_argument('--from', dest='frm', type=float, default=None)
     ap.add_argument('--to', type=float, default=None)
     ap.add_argument('--name', default='')
+    ap.add_argument('--lock', action=argparse.BooleanOptionalAction, default=True, help='書き出し中は対象シーンの UI 編集をロック（既定オン）')
+    ap.add_argument('--setlist', help='export：同じ作品にある *.setlist.json')
     ap.add_argument('--jobs', type=int, default=None)
     ap.add_argument('--no-proxy', action='store_true', help='export：再生用の動画を作らない')
     ap.add_argument('--no-cache', action='store_true', help='export：ためた絵（fcache）を使わずに全部描く')
@@ -397,13 +446,15 @@ def main():
     if target.is_dir():
         proj = target
         cuts = [p for p in proj.glob('*.cut.json') if p.is_file()]
-        if len(cuts) > 1:
+        if len(cuts) > 1 and not (a.cmd == 'web-preview' and a.args == ['list']):
             die('タイムラインが複数あります。作品フォルダの代わりに担当ファイルを指定してください（例：python .mittler/api.py talk.cut.json status）')
         timeline = cuts[0] if cuts else None
     elif target.is_file() and target.name.lower().endswith('.cut.json'):
         proj, timeline = target.parent, target
     else:
         die(f'作品フォルダまたは .cut.json がありません：{target}')
+    if a.cmd == 'web-preview':
+        return web_preview(a, timeline)
     if a.cmd == 'state':
         f = (timeline_state(timeline) if timeline else state_dir(proj)) / 'state.json'
         st = json.loads(f.read_text(encoding='utf-8')) if f.exists() else None
@@ -578,9 +629,17 @@ def main():
         op('subs-from-lines', {'clips': A})
 
     # ---- 書き出し ----
+    if cmd == 'export-lock':
+        if A not in (['on'], ['off'], ['status']):
+            die('export-lock status|on|off')
+        out(a, api.call('/api/export-lock', None if A[0] == 'status' else {'locked': A[0] == 'on'}))
     if cmd in ('export', 'master'):
-        body = {'by': 'api'}
-        if cmd == 'master':
+        body = {'by': 'api', 'lock': a.lock}
+        if a.setlist is not None:
+            if cmd != 'export' or a.frm is not None or a.to is not None or a.step != 1:
+                die('--setlist は export で全体を書き出すときに指定してください')
+            body['setlist'] = a.setlist
+        elif cmd == 'master':
             body.update(master=True, force=a.force, fresh=a.fresh)
             if a.upscale:
                 body['upscale'] = a.upscale

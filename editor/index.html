@@ -8,6 +8,7 @@
   <button id="assetToggle" class="ib" data-i18n-title="bar.assets.tip" hidden><i class="ic" data-ic="folder" aria-hidden="true"></i><span class="lb opt" data-i18n="bar.assets"></span></button>
   <span id="file" class="file">…</span>
   <button id="newProjBtn" data-i18n-title="bar.new.tip" data-i18n="bar.new"></button>
+  <button id="webBtn" class="ib" data-i18n-title="web.tip" data-i18n-aria="web.title"><i class="ic" data-ic="eye" aria-hidden="true"></i><span class="lb opt" data-i18n="web.title"></span></button>
   <span class="gap"></span>
   <span class="durWrap"><button id="durBtn" data-i18n-title="bar.dur.tip"><i class="ic" data-ic="timer" aria-hidden="true"></i></button><div id="durMenu" hidden></div></span>
   <span class="sizeWrap"><button id="sizeBtn" data-i18n-title="bar.size.tip"><i class="ic" data-ic="ratio" aria-hidden="true"></i></button><div id="sizeMenu" hidden></div></span>
@@ -49,17 +50,37 @@
     <section class="pane" data-p="meta" hidden><div id="metaTabs" class="tabs"></div><div id="metaBody"></div></section>
   </aside>
 </main>
-<div id="cutbar"></div>
+<div id="timelineTools">
+  <div id="exportLock" hidden>
+    <span role="status" data-i18n="ex.locked"></span>
+    <button id="exportLockToggle" type="button"></button>
+  </div>
+  <div id="cutbar"></div>
+</div>
 <section id="timeline">
   <div id="heads"><div class="rulerHead"></div><div id="headList"></div></div>
   <div id="lanesWrap"><div id="lanes"><div id="ruler"></div><div id="laneList"></div><div id="playhead"></div><div id="snapLine"></div><div id="marq" hidden></div><div id="endZone" data-i18n-title="tl.endZone" hidden></div></div></div>
 </section>
 <div id="codePanel" hidden><div class="codeBar"><b id="codeName"></b><span class="sp"></span><button id="codeSave" data-i18n="code.save"></button><button id="codeClose" data-i18n="code.close"></button></div><textarea id="codeText" spellcheck="false"></textarea></div>
+<dialog id="webDialog" aria-labelledby="webTitle">
+  <h2 id="webTitle" data-i18n="web.title"></h2>
+  <p id="webMessage" role="status"></p>
+  <canvas id="webQR" hidden></canvas>
+  <input id="webURL" readonly hidden aria-label="URL">
+  <p id="webCount"></p>
+  <div>
+    <button id="webCopy" data-i18n="web.copy" hidden></button>
+    <button id="webStop" data-i18n="web.stop" hidden></button>
+    <button id="webClose" data-i18n="web.close"></button>
+  </div>
+</dialog>
 <script src="i18n.js"></script>
 <script src="ui.js"></script>
 <script src="calc.js"></script>
 <script src="ops.js"></script>
 <script src="editor.js"></script>
+<script src="preview-qr.js"></script>
+<script src="web-preview.js"></script>
 <script src="cutmeta.js"></script>
 <script src="cutedit.js"></script>
 <script src="media.js"></script>

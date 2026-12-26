@@ -6,13 +6,19 @@ import os
 import subprocess
 import sys
 import tempfile
+import wave
+from fractions import Fraction
 from pathlib import Path
+
+from .i18n import t
+from .export_lock import add_options, exporting
+from .timing import boundary, frame_rate, movie_clock, video_concat
 
 RATE = 48000
 
 
 def part_audio(inputs, dest, frames, fps):
-    samples = round(frames * RATE / fps)
+    samples = boundary(frames, fps, RATE)
     subprocess.run(['ffmpeg', '-nostdin', '-y', '-v', 'error', *inputs, '-map', '0:a:0',
                     '-af', f'aresample={RATE},apad,atrim=end_sample={samples}',
                     '-ac', '2', '-c:a', 'pcm_s16le', str(dest)], check=True)
@@ -61,40 +67,63 @@ def read_program(source):
     return scenes, order, spec[2]
 
 
-def verify(path, frames, fps):
+def verify(path, frames, fps, scene=None):
     raw = subprocess.check_output(['ffprobe', '-v', 'error', '-select_streams', 'v:0',
-                                   '-show_entries', 'stream=nb_frames,duration', '-of', 'json', str(path)])
+                                   '-show_entries', 'stream=nb_frames,duration_ts,time_base,duration', '-of', 'json', str(path)])
     streams = json.loads(raw).get('streams', [])
-    if not streams:
-        raise ValueError(f'{path.name}：映像がありません')
-    stream = streams[0]
-    if int(stream.get('nb_frames', -1)) != frames or abs(float(stream.get('duration', 0)) * fps - frames) > 0.1:
-        raise ValueError(f'{path.name}：フレーム数または長さが予定と違います')
+    stream = streams[0] if streams else {}
+    rate = frame_rate(fps)
+    expected = frames / rate
+    actual = stream.get('nb_frames', '?')
+    try:
+        seconds = int(stream['duration_ts']) * Fraction(stream['time_base'])
+    except (KeyError, ValueError, TypeError, ZeroDivisionError):
+        seconds = Fraction(stream['duration']) if stream.get('duration') not in (None, 'N/A') else None
+    diff = seconds - expected if seconds is not None else None
+    if str(actual) != str(frames) or diff is None or abs(diff * rate) > Fraction(1, 10):
+        raise ValueError(t('py.setlist.timing', name=f'{scene} ({path.name})' if scene else path.name,
+                           frames=frames, actual=actual, expected=f'{float(expected):.6f}',
+                           seconds=f'{float(seconds):.6f}' if seconds is not None else '?',
+                           ms=f'{float(diff * 1000):+.6f}' if diff is not None else '?',
+                           delta=f'{float(diff * rate):+.6f}' if diff is not None else '?'))
+
+
+def write_audio(dest, work, parts, fps):
+    # 端数のある fps では、同じジングルでも配置により 1 サンプル長く／短くなる。
+    # PCM を直接渡し、長い番組でも全体の WAV をメモリやディスクに作らない。
+    total = last = 0
+    for idx, frames in parts:
+        total += frames
+        end = boundary(total, fps, RATE)
+        left = end - last
+        with wave.open(str(work / f'{idx}.wav'), 'rb') as pcm:
+            if (pcm.getframerate(), pcm.getnchannels(), pcm.getsampwidth()) != (RATE, 2, 2):
+                raise ValueError(f'{idx}.wav：48 kHz stereo PCM 16-bit')
+            while left:
+                data = pcm.readframes(min(left, 65536))
+                if not data:
+                    if left > 1:
+                        raise ValueError(f'{idx}.wav：{left} samples missing')
+                    dest.write(bytes(4))
+                    break
+                dest.write(data)
+                left -= len(data) // 4
+        last = end
 
 
 def assemble(work, scenes, order, fps):
-    # 固定の相対名だけをリストに書く。時刻の丸めは累積コマ数を基準にする。
-    videos, audio = [], []
-    total, us = 0, 0
-    for path in order:
-        idx, count, _ = scenes[path]
-        total += count
-        end = round(total * 1_000_000 / fps)
-        videos.append(f'file {idx}.mp4\nduration {(end-us)/1_000_000:.6f}\n')
-        audio.append(f'file {idx}.wav\n')
-        us = end
-    (work / 'video.txt').write_text(''.join(videos), encoding='ascii')
-    (work / 'audio.txt').write_text(''.join(audio), encoding='ascii')
-    samples = round(total * RATE / fps)
-    subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-xerror',
-                    '-f', 'concat', '-i', 'video.txt', '-f', 'concat', '-i', 'audio.txt',
-                    '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy',
-                    # x264 は1コマのシーンと B フレームのあるシーンで復号の先行量が異なる。
-                    # 表示時刻は維持し、復号時刻だけ全体を通して2コマ先行でそろえる。
-                    '-bsf:v', 'setts=pts=PTS:dts=(N-2)*DURATION',
-                    '-af', f'asetpts=N/SR/TB,apad,atrim=end_sample={samples}',
-                    '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', 'program.mp4'],
-                   check=True, cwd=work)
+    parts = [scenes[path][:2] for path in order]
+    total = sum(n for _, n in parts)
+    vin, copy = video_concat(work / 'video.txt', ((f'{i}.mp4', n) for i, n in parts), fps)
+    cmd = ['ffmpeg', '-nostdin', '-v', 'error', '-xerror', *vin,
+           '-f', 's16le', '-ar', str(RATE), '-ac', '2', '-i', 'pipe:0',
+           '-map', '0:v:0', '-map', '1:a:0', *copy, *movie_clock(fps, RATE),
+           '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', 'program.mp4']
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, cwd=work) as proc:
+        with proc.stdin:
+            write_audio(proc.stdin, work, parts, fps)
+        if proc.wait():
+            raise subprocess.CalledProcessError(proc.returncode, cmd)
     verify(work / 'program.mp4', total, fps)
 
 
@@ -118,6 +147,7 @@ def render_scene(path, part, jobs, cancel):
 
 def main_setlist(args):
     ap = argparse.ArgumentParser(prog='mittler setlist')
+    add_options(ap)
     ap.add_argument('source', type=Path)
     ap.add_argument('out', nargs='?', type=Path)
     ap.add_argument('--jobs', type=int, default=1)
@@ -147,7 +177,7 @@ def main_setlist(args):
         if dest.exists() and not a.force:
             raise ValueError('出力が既にあります。別名を指定するか --force を付けてください')
         dest.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix='mittler_program_', dir=dest.parent) as tmp:
+        with exporting(a, scenes), tempfile.TemporaryDirectory(prefix='mittler_program_', dir=dest.parent) as tmp:
             work = Path(tmp)
             for path, (idx, count, raw) in scenes.items():
                 check_cancel()
@@ -159,7 +189,7 @@ def main_setlist(args):
                 check_cancel()
                 if path.read_bytes() != raw:
                     raise ValueError(f'描画中に変更されました：{path.name}')
-                verify(part, count, fps)
+                verify(part, count, fps, path.name)
             check_cancel()
             print('CONCAT', flush=True)
             assemble(work, scenes, order, fps)
@@ -172,5 +202,5 @@ def main_setlist(args):
             else:
                 os.link(result, dest)
         print(f'wrote {dest}', flush=True)
-    except (OSError, ValueError, subprocess.CalledProcessError) as err:
+    except (OSError, ValueError, wave.Error, subprocess.CalledProcessError) as err:
         sys.exit(f'setlist: {err}')

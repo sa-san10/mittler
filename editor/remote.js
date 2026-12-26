@@ -68,7 +68,7 @@
     const wr = $('lanesWrap');
     return { t: r3(S.t), frame: Math.round(S.t * (S.tl.fps || 30)), playing: !!S.playing, sel: S.sel || null, multi: [...(S.multi || [])], track: S.selTrack || null, pane: S.pane,
       pps: r3(S.pps), view: wr ? { from: r3(wr.scrollLeft / S.pps), to: r3((wr.scrollLeft + wr.clientWidth) / S.pps) } : null, lang: MITTLER_I18N.lang, follow: F.on,
-      export_open: !!(window.MITTLER_EXPORT && MITTLER_EXPORT.isOpen), undo: S.undo.length, redo: (S.redo || []).length };
+      export_open: !!(window.MITTLER_EXPORT && MITTLER_EXPORT.isOpen), export_locked: S.exportLocked, undo: S.undo.length, redo: (S.redo || []).length };
   }
   const PANES = { clip: 'sel', sel: 'sel', color: 'grade', grade: 'grade', meta: 'meta', metadata: 'meta' };
   const num = v => { const x = +v; if (!isFinite(x)) throw new Error('bad number: ' + v); return x; };
@@ -111,6 +111,7 @@
     try {
       const fn = CMDS[cmd]; if (!fn) throw new Error($t('rm.badCmd', { cmd, list: Object.keys(CMDS).join(', ') }));
       if (!S.tl) throw new Error($t('rm.notReady'));
+      if (S.exportLocked && (cmd === 'undo' || cmd === 'redo')) throw new Error($t('ex.locked'));
       await fn(args || {});
       if (cmd !== 'state') setStatus($L('rm.status', { what: cmd + (args && Object.keys(args).length ? ' ' + JSON.stringify(args) : '') }));
       if (window.MITTLER_STATE && MITTLER_STATE.push) await MITTLER_STATE.push();  // 選び・時刻を .mittler/state.json（フック）にもすぐ

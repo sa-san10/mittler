@@ -40,6 +40,7 @@ from PIL import Image
 
 from .engine import Engine  # noqa: E402（mix だけなら numpy は要らないが、ここでは読む）
 from .procs import kill_tree  # noqa: E402
+from .timing import boundary, frame_rate, movie_clock, video_concat
 
 
 def vcodec(encoder, ex=None, x264_threads=None):
@@ -67,10 +68,10 @@ def audio_args(song, t0, t1, end):
     """[t0, t1) の音の入力と出力の指定。曲（end まで）のあとは無音で埋める（apad）。曲より後ろだけの区間・曲の無い作品は無音の入力
     （曲も音のトラックも無い作品で、'None' という名前のファイルを読もうとして書き出しの最後で落ちていた。2026-11-14 作者の PC で見つかった）"""
     if song is not None and t0 < end - 1e-6:
-        inp = ['-ss', f'{t0:.3f}', '-t', f'{min(t1, end) - t0:.3f}', '-i', str(song)]
+        inp = ['-ss', f'{t0:.9f}', '-t', f'{min(t1, end) - t0:.9f}', '-i', str(song)]
     else:
-        inp = ['-f', 'lavfi', '-t', f'{t1 - t0:.3f}', '-i', 'anullsrc=r=48000:cl=stereo']
-    return inp, ['-af', 'apad', '-t', f'{t1 - t0:.3f}']
+        inp = ['-f', 'lavfi', '-t', f'{t1 - t0:.9f}', '-i', 'anullsrc=r=48000:cl=stereo']
+    return inp
 
 
 def draft_video(ex):
@@ -129,8 +130,10 @@ def segment(eng, out, t0, t1, encoder, scale=1.0, draft=False, step=1, out_h=Non
         pre.append(f'scale={ow}:{int(out_h)}:flags={down or "area"}')
     if scale and scale < 1:  # ドラフト：絵は本番の大きさで描いて、ここで縮める（エフェクトは画素の大きさを前提にしているため）。偶数にそろえる
         pre.append(f'scale=trunc(iw*{scale}/2)*2:trunc(ih*{scale}/2)*2:flags=area')
-    rate = str(eng.fps) if step == 1 else f'{eng.fps}/{step}'  # 間引くと 1 コマが step コマぶんの長さ
-    p = subprocess.Popen(rgb_encode_cmd(eng.W, eng.H, rate, with_vf(vc, pre), out), stdin=subprocess.PIPE, cwd=cwd)
+    rate = frame_rate(eng.fps, step)
+    if out.suffix.lower() == '.mp4':
+        vc += movie_clock(rate)
+    p = subprocess.Popen(rgb_encode_cmd(eng.W, eng.H, str(rate), with_vf(vc, pre), out), stdin=subprocess.PIPE, cwd=cwd)
     prog = Path(str(out) + '.progress')  # 進み具合（描いたコマ数）。書き出しの親が読む
     # ためた絵（fcache）：差分書き出し。同じ鍵の劣化なしの絵があれば描かずに使い
     # （描いた絵とビット単位で同じ。ドラフトの書き出しも、ためた本番の絵を使う）、描いたコマは本番の品質ならためる。
@@ -267,7 +270,8 @@ def _video(a, eng):
     nseg = max(1, min(int(want or a.jobs), count))
     a.jobs = min(a.jobs, nseg)
     # 区間の境目は、描くコマ（f0 + step の倍数）にそろえる。最後は f1
-    edges = [f0 + step * (count * i // nseg) for i in range(nseg)] + [f1]
+    offsets = [count * i // nseg for i in range(nseg + 1)]
+    edges = [f0 + step * n for n in offsets[:-1]] + [f1]
     (out.parent / '_tmp').mkdir(exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix='mittler_', dir=out.parent / '_tmp'))  # 区間の一時フォルダ（終わったら・止めたら片付ける）
     a.tmp_dir = tmp
@@ -435,34 +439,42 @@ def _video(a, eng):
             pass
     print(f'CACHED {a.cached_frames} {total}', flush=True)
     print('MUXING', flush=True)
-    (tmp / 'list.txt').write_text(''.join(f"file '{p.name}'\n" for p in segs), encoding='utf-8')
+    rate = frame_rate(eng.fps, step)
     if any(tr.get('kind') in ('tts', 'audio') for tr in eng.tl.get('tracks', [])):  # 音のトラックがあれば混ぜたもの（mix.py）
         from .mix import mix
         mixed = tmp / 'mix.wav'
         print('mix', mix(a.timeline, mixed, a.t0, t1, use_cache=not getattr(a, 'no_cache', False)), flush=True)
-        ain, aout = ['-i', str(mixed)], ['-t', f'{t1 - a.t0:.3f}']
+        ain = ['-i', str(mixed)]
     else:
         song = (eng.dir / eng.tl['audio']) if eng.tl.get('audio') else None
-        ain, aout = audio_args(song, a.t0, t1, eng.song_end)
+        ain = audio_args(song, a.t0, t1, eng.song_end)
     ex = eng.tl.get('settings', {}).get('export') or {}
     ea = ex.get('audio') or {}
-    acodec = ['-c:a', 'aac', '-b:a', str(ea.get('bitrate', '256k'))] + (['-ar', str(ea['sample_rate'])] if ea.get('sample_rate') else [])
+    acodec = ['-c:a', 'aac', '-b:a', str(ea.get('bitrate', '256k'))]
     if a.draft:  # ドラフト：音は小さく、音量そろえはしない
         acodec = ['-c:a', 'aac', '-b:a', '128k']
     ln = None if a.draft else ex.get('loudnorm')
+    part = getattr(a, 'setlist_part', False)
+    sr = 48000 if part or a.draft or ln else int(ea.get('sample_rate') or 48000)
+    samples = boundary(count, rate, sr)
+    aout = ['-af', f'aresample={sr},apad,atrim=end_sample={samples},asetpts=N/SR/TB']
+    clock = movie_clock(rate, sr) if out.suffix.lower() == '.mp4' else []
     pre = out.with_name(out.stem + '_premaster' + out.suffix) if ln else out  # 正規化するときは、まず正規化前（premaster）を書く
     # 区間が1つ（--jobs 1）なら、つながずにそのまま載せる（concat を通すと、頭のパケットに SPS・PPS が入って映像のストリームが元と変わる）
-    vin = ['-i', str(segs[0])] if len(segs) == 1 else ['-f', 'concat', '-safe', '0', '-i', str(tmp / 'list.txt')]
-    part = getattr(a, 'setlist_part', False)
+    if len(segs) == 1:
+        vin, copy = ['-i', str(segs[0])], ['-c:v', 'copy']
+    else:
+        parts = ((p.name, end - start) for p, start, end in zip(segs, offsets, offsets[1:]))
+        vin, copy = video_concat(tmp / 'list.txt', parts, rate)
     if ln or part:
         # loudnorm が直後に最終 MP4 へ AAC と +faststart を付けて作り直すため、premaster.mp4 は映像のみ無再エンコードで出力
-        subprocess.run(['ffmpeg', '-y', '-loglevel', 'error'] + vin + ['-map', '0:v', '-c:v', 'copy', str(pre)], check=True)
+        subprocess.run(['ffmpeg', '-y', '-loglevel', 'error'] + vin + ['-map', '0:v'] + copy + clock + [str(pre)], check=True)
     else:
         subprocess.run(['ffmpeg', '-y', '-loglevel', 'error'] + vin + ain +
-                       ['-map', '0:v', '-map', '1:a', '-c:v', 'copy'] + aout + acodec + ['-movflags', '+faststart', str(pre)],
+                       ['-map', '0:v', '-map', '1:a'] + copy + clock + aout + acodec + ['-movflags', '+faststart', str(pre)],
                        check=True)
     try:
-        _loudnorm(ln, tmp, out, pre, ea, ain, aout)
+        _loudnorm(ln, out, pre, ea, ain, aout, clock)
         if part:
             # 番組全体で一度だけ AAC にする。音量正規化を指定した場合も非圧縮の音を使う。
             from .setlist import part_audio
@@ -474,20 +486,14 @@ def _video(a, eng):
           (f'（区間 {nseg}）' if nseg != a.jobs else '') + (f'（ためた絵 {a.cached_frames} コマ）' if getattr(a, 'cached_frames', 0) else ''))
 
 
-def _loudnorm(ln, tmp, out, pre, ea, ain=None, aout=None):
+def _loudnorm(ln, out, pre, ea, ain, aout, clock):
     """書き出しの最後の音の正規化（settings.export.loudnorm があるとき。loudnorm.py）"""
     if ln:
         from .loudnorm import normalize
-        mixed = tmp / 'mix.wav'
         keep = out.with_name(out.stem + '_premaster.wav')  # 正規化前の音（元の render/mix.wav に当たる）
-        if mixed.exists():
-            shutil.move(str(mixed), str(keep))
-        elif ain:
-            subprocess.run(['ffmpeg', '-y', '-loglevel', 'error'] + list(ain) + list(aout or []) + ['-map', '0:a:0', '-c:a', 'pcm_s16le', str(keep)], check=True)
-        else:
-            subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', str(pre), '-map', '0:a:0', '-c:a', 'pcm_s16le', str(keep)], check=True)
+        subprocess.run(['ffmpeg', '-y', '-loglevel', 'error'] + ain + aout + ['-map', '0:a:0', '-c:a', 'pcm_s16le', str(keep)], check=True)
         print('LOUDNORM', flush=True)
-        rep = normalize(keep, pre, out, ln, str(ea.get('bitrate', '256k')), ln.get('ffmpeg') or 'ffmpeg')
+        rep = normalize(keep, pre, out, ln, str(ea.get('bitrate', '256k')), ln.get('ffmpeg') or 'ffmpeg', clock=clock)
         print('loudnorm', rep['normalization_type'], rep['after_wav']['input_i'], rep['after_wav']['input_tp'], flush=True)
 
 
@@ -499,6 +505,8 @@ def main():
         from .enhance import main_enhance
         return main_enhance(sys.argv[2:])
     ap = argparse.ArgumentParser(prog='mittler')
+    from .export_lock import add_options, exporting
+    add_options(ap)
     ap.add_argument('mode', choices=['stills', 'segment', 'video', 'serve', 'mix', 'master', 'bake', 'bake-part'])
     ap.add_argument('timeline')
     ap.add_argument('out', nargs='?')
@@ -551,6 +559,13 @@ def main():
         Path(str(Path(a.out).resolve()) + '.cancel').unlink(missing_ok=True)
     if a.blender:
         os.environ['MITTLER_BLENDER'] = a.blender
+    if a.mode in ('video', 'master'):
+        with exporting(a, [a.timeline]):
+            return _run(a)
+    return _run(a)
+
+
+def _run(a):
     if a.mode == 'master':
         from .master import main_master
         return main_master(a)

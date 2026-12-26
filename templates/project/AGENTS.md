@@ -1,5 +1,7 @@
 # {{TITLE}}（Mittler の作品）
 
+スマホで選んだ箇所の確認には `python .mittler/api.py . web-preview list --json` と `python .mittler/api.py talk.cut.json web-preview state --frame --json` を使います。担当ファイル名に置き換えてください。ページがタイムアウトするときは `localOnly` と配信 PC の Tailscale の **Allow incoming connections** を確認します。起動・終了と接続診断は `docs/Webプレビュー.md` を参照してください。
+
 Mittler（VS Code の拡張機能として動作する動画エディタ）の作品フォルダです（{{DATE}} 作成）。返答はユーザーの言語で、簡潔に書いてください。
 人は編集画面から、エージェントはファイル編集から同じ作品を編集します（ファイルを書き換えると、編集画面が即座に再読み込みします）。
 

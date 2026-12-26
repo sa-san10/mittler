@@ -3,6 +3,26 @@
 Notable changes to Mittler. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions before 0.9.0 were development builds used by the author and were not published; they are summarized here so the history of each feature is visible.
 
+## [0.17.0] (alpha) - 2026-12-26
+
+### Added
+- A portrait, read-only preview player for phones over Tailscale. Share a scene from the editor or CLI, switch between projects, review exported video or stills, and stop sharing independently of the editor.
+- Agents can inspect the phone's playhead, selected track and clip, connection and paused frame using `web-preview state --frame`.
+
+## [0.16.0] (alpha) - 2026-12-24
+
+### Added
+- Exporting from the editor, API or command line now locks timeline editing in the affected tabs by default. A setlist locks all of its scenes and leaves unrelated tabs editable.
+- Select **Unlock** above the timeline to edit that scene, or clear the checkbox before exporting. Playback, seeking and cancellation stay available. Locks end on completion, failure or cancellation.
+- Agents can use `export --setlist`, opt out with `--no-lock`, and check or change the current scene’s lock with `export-lock status|on|off`. Files and editing APIs remain writable.
+
+## [0.15.1] (alpha) - 2026-12-22
+
+### Fixed
+- Parallel video exports now use cumulative frame counts when joining chunks. Small MP4 timing errors could add up and stop a setlist export even when every frame was present.
+- Setlist audio follows the cumulative frame count at each scene boundary, including repeated scenes at fractional frame rates.
+- Timing errors now identify the scene and show expected and measured frame counts, durations and the difference in milliseconds and frames.
+
 ## [0.15.0] (alpha) - 2026-12-21
 
 ### Added

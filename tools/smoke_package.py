@@ -168,6 +168,8 @@ def part_build(work, given):
     exts = {Path(n).suffix.lower() for n in names if Path(n).suffix and n.startswith('extension/')}
     check(all(f'Extension="{x}"' in types for x in exts), f'[Content_Types].xml に入れたファイルの拡張子が全部ある（{len(exts)} 種類）')
     must = ['extension/extension.js', 'extension/extension_setup.js', 'extension/server/server.js', 'extension/server/project_env.js', 'extension/editor/index.html',
+            'extension/server/web_server.js', 'extension/server/web_control.js', 'extension/server/web_scene.js', 'extension/docs/Webプレビュー.md',
+            'extension/editor/web/index.html', 'extension/editor/web/preview.js', 'extension/editor/web/preview.css', 'extension/editor/web-preview.js', 'extension/editor/preview-qr.js',
             'extension/pyengine/mittler/__main__.py', 'extension/pyengine/mittler/setlist.py', 'extension/docs/セットリスト.md', 'extension/pyengine/ccpy/__init__.py', 'extension/effects_lib/common/subtitle.py', 'extension/tools/new_project.js',
             'extension/tools/mittler_state.py', 'extension/tools/mittler_api.py', 'extension/tools/cc_state.py', 'extension/templates/project/AGENTS.md', 'extension/templates/state/hook.py',
             'extension/docs/スターターガイド（AI用）.md', 'extension/setup/mittler_setup.py', 'extension/setup/requirements-engine.txt', 'extension/skills/mittler-new-project/SKILL.md',
@@ -281,6 +283,20 @@ def part_server(ext, work, d, tl):
         png = d / 'work' / 'stills' / 'still_001.500.png'
         stills['relay'] = sha(png) if png.is_file() else None
         check(r.returncode == 0 and stills['relay'] == stills['api'], f'python .mittler/engine.py stills（作品のフォルダで・相対パス）が 📷 と同じ PNG（{str(stills["relay"])[:12]}・{r.stderr.strip()[-120:]}）')
+        # 展開先の中継から独立したプレビューを起動。実際の公開セッションとは別のテスト用ポート。
+        web_env = dict(clean_env(), MITTLER_WEB_TEST_PORT=str(free_port()))
+
+        def preview(action):
+            cmd = [PY, '-X', 'utf8', str(d / '.mittler/api.py'), '.', 'web-preview', action, '--json']
+            return json.loads(subprocess.check_output(cmd, cwd=d, env=web_env, timeout=30))
+
+        try:
+            shared = preview('start')
+            assert shared['localOnly'] and shared['url'].startswith('http://127.0.0.1:')
+            with urllib.request.urlopen(shared['url'] + 'tabs', timeout=10) as response:
+                check(json.load(response)[0]['name'] == d.name + '.cut.json', 'VSIX の中継で Webプレビューを起動')
+        finally:
+            check(not preview('stop')['running'], 'Webプレビューの停止')
         # 編集画面の「＋ 新規」（POST /api/new_project）
         r = srv.json('/api/new_project', {'parent': str(work / 'proj'), 'id': 'pkgnew', 'title': '新規の試し', 'lang': 'en', 'git': False, 'open': False})
         d2 = work / 'proj' / 'pkgnew'

@@ -70,6 +70,8 @@ Suno の採用と動画生成先で必要な承認は人が行います。動画
 | 未生成を全部・全部を再生成 | `tts-all [--regen] [--wait]`・`tts-status [--wait]`・`tts-stop` |
 | セリフのテイクを選ぶ・セリフから字幕 | `tts-take <セリフ> <テイク>`・`subs-from-lines [<セリフ>…]` |
 | 書き出し（最終・下書き・範囲）・止める・進み具合 | `export [--step 2\|4] [--scale 0.5\|0.25] [--from S] [--to E] [--name N] [--jobs N] [--no-proxy] [--wait]`・`export-cancel`・`export-status [--wait]` |
+| [セットリスト](../セットリスト.md)をまとめて書き出す | `export --setlist program.setlist.json [--name N] [--jobs N] [--no-lock] [--wait]`。進捗確認・中止は開始したタブから行います。 |
+| 書き出し中の UI 編集ロック | `export-lock status` で対象かどうか（`active`）とロック状態（`locked`）を確認。`export-lock off` でそのシーンだけ解除、`export-lock on` で再ロック。通常・マスター・セットリストは既定オン、開始時に `--no-lock` でオフ。API や直接の書き込みは制限しません。 |
 | マスター書き出し（窓で選ばれている画質がそのまま既定） | `master [--upscale none\|anime\|real] [--force] [--fresh] [--jobs N] [--from S] [--to E] [--wait]`・`master-info`・`master-cache-clear` |
 | 1 コマを PNG・再生用の動画 | `still [--at 秒]`・`proxy <output/…mp4>` |
 | 素材の絵を 1 枚（グレイン・テクスチャ・一部だけ動かす絵・エフェクトの中の絵・モック。エンジンは `--engine` → 作品の `settings.image_engine`） | `gen-image <出力> --prompt 文\|--prompt-file F [--ref 絵]… [--engine E] [--size WxH] [--background transparent] [--model M] [--quality Q]` |

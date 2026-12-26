@@ -150,6 +150,7 @@
     if (changed.lang) MITTLER_I18N.set(v.lang);
   }
   function applyProject(changed) {
+    if (S.exportLocked) throw new Error($t('ex.locked'));
     change(() => {
       const s = S.tl.settings ||= {};
       for (const [k, v] of Object.entries(changed)) {

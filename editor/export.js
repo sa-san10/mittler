@@ -80,6 +80,7 @@
     return { from: snapFrame(Math.max(0, from)), to: snapFrame(Math.min(dur(), to)) };
   };
   const nameLine = v => line(X('name'), `<span class="xrow"><input type="text" id="xName" value="${esc(v)}"><span class="xmut">.mp4</span></span>`);
+  const lockLine = (program = false) => line('', `<label class="xcheck" title="${esc(X('lockTip'))}"><input type="checkbox" id="xLock" checked>${X(program ? 'lockScenes' : 'lock')}</label>`);
   const adv = body => `<details class="xadv"${advOpen ? ' open' : ''}><summary>${X('adv')}</summary><div class="xadvbody">${body}</div></details>`;
   const foot = (start, label) => `<div class="xfoot"><button data-x="close">${X('cancel')}</button><button class="primary" data-x="${start}">${label}</button></div>`;
   const revealLine = () => line(X('saveTo'), `<button data-x="reveal" data-path="output" title="${esc(X('revealOut.tip'))}">${X('revealOut')}</button><span class="xmut">output</span>`);
@@ -114,6 +115,7 @@
     panel.innerHTML = header + `<div class="xbody">
       ${line(X('program'), `<select id="xSetlist" aria-label="${esc(X('program'))}">${options}</select>`)}
       ${nameLine(selected.name)}
+      ${lockLine(true)}
       ${revealLine()}
       <div class="xmut">${X('setlistNote')}</div>
       ${adv(line(X('jobs'), `<input type="number" id="xJobs" min="1" max="32" value="${defaultJobs}">`, { tip: X('jobs.tip', { where: W_() }) }))}
@@ -126,7 +128,7 @@
     wireCommon();
   }
   async function startSetlist(el) {
-    const body = { setlist: $('xSetlist').value, name: $('xName').value.trim().replace(/\.mp4$/i, ''), jobs: +$('xJobs').value || 1 };
+    const body = { setlist: $('xSetlist').value, name: $('xName').value.trim().replace(/\.mp4$/i, ''), jobs: +$('xJobs').value || 1, lock: $('xLock').checked };
     const error = $('xProgramError');
     el.disabled = true;
     try {
@@ -158,6 +160,7 @@
             <option value="1">${X('size.orig', { sz: sz(1) })}</option><option value="0.5">${X('size.half', { sz: sz(0.5) })}</option><option value="0.25">${X('size.quarter', { sz: sz(0.25) })}</option></select>`, { id: 'xScaleRow', hidden: true })}
         ${rangeLines()}
         ${nameLine(defaultName())}
+        ${lockLine()}
         ${line('', `<label class="xcheck" title="${esc(X('proxy.tip'))}"><input type="checkbox" id="xProxy" checked>${X('proxy')}</label>`)}
         <div class="xsum" id="xSum" title="${esc(X('sumWhere', { where: W_() }))}">${line(X('out'), `<span id="xOut">${sum(1, 1)}</span>`)}</div>
         ${adv(line(X('jobs'), `<input type="number" id="xJobs" min="1" max="32" value="${defaultJobs}">`, { tip: X('jobs.tip', { where: W_() }) }) +
@@ -220,6 +223,7 @@
         ${line(X('mquality'), `<div class="xchoice">${[NONE, 'anime', 'real'].map(qcard).join('')}</div><div class="xnote" id="xUpOver">${notes(cur)}</div>`, { id: 'xUpLine', tip: workTip(wup) })}
         ${rangeLines()}
         ${nameLine(name)}
+        ${lockLine()}
         <div class="xsum" id="xSum" title="${esc(sumTip(cur))}">${line(X('out'), `<span id="xOut">${X('sum', { size: size(cur), fps: M.fps })}</span><span class="xmut" id="xTook">${took(cur)}</span>`)}</div>
         ${adv(line(X('jobs'), `<input type="number" id="xJobs" min="0" max="32" value="${M.jobs || ''}" placeholder="${esc(X('auto'))}">`,
           { tip: X('mjobs.tip', { where: W_() }) })
@@ -380,7 +384,7 @@
     const key = `${job.started}|${r.proxy}`; if (applied === key) return; applied = key;
     // API からの書き出しと同名の作り直しは、サーバーの proxy 通知で読み直す。
     if (job.proxyApplied || S.tl.preview?.proxy === r.proxy) return;
-    change(() => { OPS.applyProxy(S.tl, r.proxy, X('proxyNote', { name: base(r.path) })); });
+    change(() => { OPS.applyProxy(S.tl, r.proxy, X('proxyNote', { name: base(r.path) })); }, { exportResult: true });
     reloadProxy('書き出し完了');
   }
   async function poll() {
@@ -410,7 +414,7 @@
   }
   async function startExport() {
     const part = panel.querySelector('input[name=xr]:checked').value === 'part';
-    const body = { name: $('xName').value.trim() || defaultName(), jobs: +$('xJobs').value || 16, proxy: $('xProxy').checked,
+    const body = { name: $('xName').value.trim() || defaultName(), jobs: +$('xJobs').value || 16, proxy: $('xProxy').checked, lock: $('xLock').checked,
       step: +panel.querySelector('input[name=xq]:checked').value, scale: +$('xScale').value, nocache: $('xNoCache').checked };
     if (part) { const r = rangeOf(); if (!r) return; body.from = r.from; body.to = r.to; }
     const prev = job;
@@ -424,7 +428,7 @@
   }
   async function startMaster() {
     const part = panel.querySelector('input[name=xr]:checked').value === 'part';
-    const body = { master: true, name: $('xName').value.trim() || defaultName() + '_master', jobs: +$('xJobs').value || 0, force: $('xForce').checked, fresh: $('xFresh').checked };
+    const body = { master: true, name: $('xName').value.trim() || defaultName() + '_master', jobs: +$('xJobs').value || 0, force: $('xForce').checked, fresh: $('xFresh').checked, lock: $('xLock').checked };
     // 画質：窓で選んでいるものをそのまま渡す（タイムラインへの保存が間に合わない・届かないときも、見えているとおりに書き出す。2026-10-31）
     const up = panel.querySelector('input[name=xUp]:checked'); if (up) body.upscale = up.value;
     if (part) { const r = rangeOf(); if (!r) return; body.from = r.from; body.to = r.to; }

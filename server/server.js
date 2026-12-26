@@ -404,6 +404,7 @@ function start(opts) {
   }
   // 作品の状態フォルダ：.mittler/（今までの作品は .claude-cut/ のまま。決まりは names.js の stateDirName。サーバーが動いているあいだは変えない）
   const projectState = NAMES.stateDirName(project);
+  const exportLock = require('./export_lock').create(project, projectState, timelineFile, clients);
   const STATE_NAME = scope ? projectState + '/' + scope : projectState;
   const stateDir = () => path.join(project, STATE_NAME);
   fs.mkdirSync(stateDir(), { recursive: true });
@@ -706,8 +707,8 @@ function start(opts) {
   const log = m => console.error('[mittler]', m);
   // 書き出し後に preview 自体を書き加えるので、更新時刻ではなく、そのほかの中身を比べる。
   // 開き直しても古い動画に戻らないよう、正本とは別に作品の状態フォルダに記録する。
-  const proxyRecord = path.join(stateDir(), 'proxy_' + crypto.createHash('sha1').update(path.basename(timelineFile)).digest('hex') + '.json');
-  const proxyHash = tl => crypto.createHash('sha256').update(JSON.stringify({ ...tl, preview: undefined })).digest('hex');
+  const { proxyRecord: recordFor, proxyHash } = require('./web_scene');
+  const proxyRecord = recordFor(stateDir(), timelineFile);
   let proxyBase = null, mediaRevision = 0;
   try { proxyBase = JSON.parse(fs.readFileSync(proxyRecord, 'utf8')); } catch (e) { }
   function saveProxyBase(proxy, hash) {
@@ -962,7 +963,7 @@ function start(opts) {
     };
     exportJob.state = 'rendering';
     try {
-      const r = await runLines(local.python, ['-X', 'utf8', '-B', '-m', 'mittler', 'setlist',
+      const r = await runLines(local.python, ['-X', 'utf8', '-B', '-m', 'mittler', 'setlist', '--managed-lock',
         path.join(project, o.setlist), rOut, '--jobs', String(jobs), '--cancel-file', cancelFile],
         { cwd: path.join(ROOT, 'pyengine'), env }, onLine);
       if (r.code === 3) { exportJob.state = 'cancelled'; return; }
@@ -1011,7 +1012,7 @@ function start(opts) {
       else if (/^(mix|wrote) /.test(ln)) log('書き出し: ' + ln.slice(0, 300));
       else if (ln.startsWith('LOUDNORM_WARN ')) { exportJob.warning = ln.slice(14); log('書き出し: 注意 ' + exportJob.warning); }
     };
-    const r = await runLines(local.python, ['-X', 'utf8', '-B', '-m', 'mittler', 'video', timelineFile, rOut, '--cancel-ready', '--jobs', String(jobs), '--from', String(t0), '--to', String(t1), ...dargs],
+    const r = await runLines(local.python, ['-X', 'utf8', '-B', '-m', 'mittler', 'video', timelineFile, rOut, '--managed-lock', '--cancel-ready', '--jobs', String(jobs), '--from', String(t0), '--to', String(t1), ...dargs],
       { cwd: path.join(ROOT, 'pyengine'), env: renderEnv() }, onLine);
     exportJob.proc = null;
     if (!cancelMissed(r) && (exportJob.cancelled || r.code === 3 || exportJob.state === 'cancelling')) { exportJob.state = 'cancelled'; log('書き出し: 止めた'); return; }
@@ -1089,7 +1090,7 @@ function start(opts) {
       else if ((m = /^render (\d+) 並列/.exec(ln))) { exportJob.jobs = +m[1]; log('マスター書き出し: ' + ln.slice(0, 300)); }  // 自動で決まった並列の数
       else if (/^(mix|wrote|cache|upscale|interp|fresh) /.test(ln)) log('マスター書き出し: ' + ln.slice(0, 300));  // upscale の行にはモデルも（「upscale モデル：…」・キャッシュの名前）
     };
-    const args = ['-X', 'utf8', '-B', '-m', 'mittler', 'master', timelineFile, rOut, '--cancel-ready', ...(jobs ? ['--jobs', String(jobs)] : []), '--from', String(t0), '--to', String(t1),
+    const args = ['-X', 'utf8', '-B', '-m', 'mittler', 'master', timelineFile, rOut, '--managed-lock', '--cancel-ready', ...(jobs ? ['--jobs', String(jobs)] : []), '--from', String(t0), '--to', String(t1),
       '--master-scale', String(M.scale), '--master-fps', String(M.fps), '--master-out', String(M.outHeight),
       '--esrgan', String(M.esrgan), '--esrgan-model', String(M.esrganModel), '--rife', String(M.rife), '--cache-gb', String(M.cacheGb), ...(ov ? ['--upscale', ov] : []), ...(o.force ? ['--force'] : []),
       ...(o.fresh ? ['--fresh'] : [])];  // キャッシュを捨てて新規で：この作品の work/master の upscale・interp を、チェックが通ったあとに全部捨ててから作る
@@ -1681,6 +1682,10 @@ function start(opts) {
       if (/^work\/jobs\/job_[^/]+\.json$/.test(n)) return contentChanged(path.join(project, name)) ? notify('jobs') : undefined;
       // 書き出し・作業ファイルでは読み直さない（Windows はフォルダ自体の変更 'work' も届く）
       const key = watchKey(n);
+      if (key.startsWith(watchKey(projectState) + '/export-locks/') && key.endsWith('.json')) {
+        if (contentChanged(path.join(project, name))) exportLock.update();
+        return;
+      }
       if (IGNORE.has(key.split('/')[0]) || key.startsWith(cachePrefix) || /\.(tmp|part|setlist\.json)$/i.test(n)) return;
       // 素材の根 base/（偽マリアMV の書き出しの入力。マスクなど2万近いファイル）の変化では知らせない（前からの動き）
       if (n.split('/')[0] === 'base') return;
@@ -1723,6 +1728,15 @@ function start(opts) {
           return send(res, 409, { ok: false, error: e.key ? E(e) : $t('prefs.instructionsFailed') });
         }
       }
+      if (p === '/api/web-preview' && req.method === 'POST') {
+        try {
+          const { action } = JSON.parse((await readBody(req, 1024)).toString());
+          if (!['start', 'stop', 'list'].includes(action)) return send(res, 400, { ok: false });
+          const r = await require('./web_control').command(action, timelineFile, renderer.local || opts.local);
+          return send(res, 200, { ok: r.ok, current: r.current, localOnly: r.localOnly,
+            url: r.current ? r.url : null, count: r.scenes?.length || 0 });
+        } catch { return send(res, 503, { ok: false }); }
+      }
       if (p === '/api/preferences' || p === '/api/connectors') {
         if (sent !== token) return send(res, 403, { error: 'bad token' });
         try {
@@ -1749,7 +1763,7 @@ function start(opts) {
       }
       if (p === '/api/timeline' && req.method === 'GET') {
         const timeline = readTimeline();
-        return send(res, 200, { file: path.basename(timelineFile), timeline, proxyStale: proxyStale(timeline), plan_errors: OPS.planErrors(timeline, $t) });
+        return send(res, 200, { file: path.basename(timelineFile), timeline, exportLock: exportLock.update(), proxyStale: proxyStale(timeline), plan_errors: OPS.planErrors(timeline, $t) });
       }
       if (p === '/api/timeline' && req.method === 'PUT') {
         const v = JSON.parse((await readBody(req)).toString('utf8'));
@@ -1952,6 +1966,12 @@ function start(opts) {
         if (req.method === 'GET') return send(res, 200, fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '', 'text/plain; charset=utf-8');
         if (req.method === 'PUT') { const tmp = f + '.tmp'; fs.writeFileSync(tmp, await readBody(req)); ATOMIC.replace(tmp, f); return send(res, 200, { ok: true }); }
       }
+      if (p === '/api/export-lock' && req.method === 'GET') return send(res, 200, { ok: true, ...exportLock.update() });
+      if (p === '/api/export-lock' && req.method === 'POST') {
+        const { locked } = JSON.parse((await readBody(req)).toString('utf8'));
+        if (typeof locked !== 'boolean') return send(res, 400, { error: 'locked must be boolean' });
+        return send(res, 200, { ok: true, ...exportLock.update(locked) });
+      }
       if (p === '/api/export' && req.method === 'GET') return send(res, 200, Object.assign({}, exportJob, { proc: undefined, proxyProc: undefined, where: WHERE, defaultJobs: Math.max(1, Math.min(16, require('os').cpus().length - 2)) }));
       if (p === '/api/setlists' && req.method === 'GET') {
         return send(res, 200, setlistFiles().map(file => ({ file, name: programName(file) })));
@@ -1961,12 +1981,14 @@ function start(opts) {
         if (EXPORT_BUSY.includes(exportJob.state)) return send(res, 409, { error: $t('srv.exportBusy') });
         if ('setlist' in o) {
           if (!setlistFiles().includes(o.setlist)) return send(res, 400, { error: $t('srv.setlistMissing') });
+          if (o.by === 'api' && !o.name) o.name = programName(o.setlist);
           if (typeof o.name !== 'string' || !o.name.trim() || /[\\/:*?"<>|\x00-\x1f]/.test(o.name))
             return send(res, 400, { error: $t('srv.programName') });
           if (fs.existsSync(path.join(project, 'output', o.name + '.mp4')))
             return send(res, 409, { error: $t('srv.programExists') });
         } else if (o.by === 'api') apiExportDefaults(o);  // API で頼んだ：決めていない値は窓の初めの値と同じに
-        runExport(o).catch(e => { exportJob.proc = null; Object.assign(exportJob, { state: 'error', error: E(e).slice(-1500) }); log('書き出し: 失敗 ' + String(e.message || e).slice(-1500)); });
+        const release = exportLock.begin(o);
+        runExport(o).finally(release).catch(e => { exportJob.proc = null; Object.assign(exportJob, { state: 'error', error: E(e).slice(-1500) }); log('書き出し: 失敗 ' + String(e.message || e).slice(-1500)); });
         if (o.by === 'api') exportJob.by = 'api';
         notify('export');  // 開いている編集画面が進み具合を見に行く（export.js）
         return send(res, 200, { ok: true, name: o.name, master: !!o.master, upscale: o.upscale, jobs: o.jobs, proxy: !!o.proxy });
@@ -2223,7 +2245,8 @@ function start(opts) {
       }
       if (p === '/api/events') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
-        res.write('retry: 1000\n\n'); clients.add(res); req.on('close', () => clients.delete(res)); return;
+        res.write('retry: 1000\n\nevent: export-lock\ndata: ' + JSON.stringify(exportLock.update()) + '\n\n');
+        clients.add(res); req.on('close', () => clients.delete(res)); return;
       }
       const map = [['/editor/', path.join(ROOT, 'editor')], ['/project/', project]];
       for (const [pre, base] of map) {
@@ -2249,7 +2272,7 @@ function start(opts) {
         url: `http://127.0.0.1:${port}/editor/?token=${token}`,
         // 描く python の準備の結果：'' なら描ける。だめなら理由の鍵（'srv.py.noRenderPython' など）。拡張が「Mittler: 初期設定」へ案内するのに使う
         renderReady: renderer.ready.then(ok => (ok ? '' : (renderer.st.err && renderer.st.err.key) || 'error')),
-        close() { bakeStop('close'); if (watcher) watcher.close(); fs.unwatchFile(timelineFile, checkTimeline); for (const c of clients) c.end(); server.close(); renderer.close(); cancelExport(); for (const pr of [...kids]) killTree(pr); markStateClosed();
+        close() { bakeStop('close'); exportLock.close(); if (watcher) watcher.close(); fs.unwatchFile(timelineFile, checkTimeline); for (const c of clients) c.end(); server.close(); renderer.close(); cancelExport(); for (const pr of [...kids]) killTree(pr); markStateClosed();
           try { const o = JSON.parse(fs.readFileSync(serverInfo(), 'utf8')); if (o.token === token) fs.unlinkSync(serverInfo()); } catch (e) { } },  // 自分の書いた server.json だけ消す
       });
     });

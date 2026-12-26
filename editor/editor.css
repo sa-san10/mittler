@@ -260,6 +260,15 @@ summary{cursor:pointer}
 /* 上のバー */
 #bar{display:flex;align-items:center;gap:6px;padding:0 10px;min-height:var(--barH);background:var(--panel);border-bottom:1px solid var(--line);min-width:0}
 #bar>button,#bar>span>button{flex:none}
+#webDialog{color:var(--strong);background:var(--panel);border:1px solid var(--line);border-radius:10px;width:min(420px,90vw);padding:20px}
+#webDialog::backdrop{background:var(--f-shadow)}
+#webDialog h2{margin:0;font-size:16px}
+#webMessage{line-height:1.5}
+#webDialog canvas:not([hidden]){display:block;margin:12px auto;width:min(246px,100%);image-rendering:pixelated}
+#webURL{width:100%;user-select:all}
+#webDialog>div{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+#webBtn[aria-pressed=true]{color:var(--accent)}
+#webStop{color:var(--f-bad)}
 #bar .gap{flex:none;width:1px;height:18px;background:var(--line);margin:0 2px}
 .file{font-weight:600;color:var(--strong);min-width:40px;max-width:26vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* 上のバーの 1 行の知らせ（#status）：種類で色が変わる（data-level は editor.js の setStatus が付ける）。押せる知らせ（act）はボタンの形 */
@@ -490,7 +499,15 @@ label[title]:has(input[type=checkbox]){cursor:pointer}
 .pnoimg{aspect-ratio:1;display:flex;align-items:center;justify-content:center;background:var(--sub-line);border-radius:var(--r1)}
 
 /* ✂ カット編集の道具のバー（cutedit.js） */
-#cutbar{display:flex;align-items:center;gap:6px 10px;padding:4px 8px;background:var(--panel);border-top:1px solid var(--line);flex-wrap:wrap;font-size:var(--fs-s)}
+#timelineTools{display:flex;min-width:0;background:var(--panel)}
+#exportLock{display:flex;gap:12px;align-items:center;padding:4px 8px;border-top:1px solid var(--line);font-size:var(--fs-s)}
+#exportLock button{white-space:nowrap;min-height:22px}
+#exportLock:not(.locked) span,#exportLock.locked + #cutbar{display:none}
+#exportLock.locked{flex:1;justify-content:center;color:var(--warn);background:var(--warn-bg);border-color:currentColor;font-weight:600}
+#exportLock.locked button{border-color:var(--warn);color:var(--text)}
+body.exportLocked :is(#inspector,#headList,.rulerHead,#undo,#redo,.durWrap,.sizeWrap){opacity:.62}
+body.exportLocked :is(#laneList *,#assetPreview .btns button,#assets .ttsAllBtn){cursor:not-allowed}
+#cutbar{flex:1;min-width:0;display:flex;align-items:center;gap:6px 10px;padding:4px 8px;background:var(--panel);border-top:1px solid var(--line);flex-wrap:wrap;font-size:var(--fs-s)}
 #cutbar .grp{display:flex;gap:3px;align-items:center}
 #cutbar .grp+.grp{padding-left:10px;border-left:1px solid var(--line)}
 #cutbar button{padding:0 8px;min-height:22px}

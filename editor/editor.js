@@ -5,7 +5,7 @@
 const $ = id => document.getElementById(id);
 const TOKEN = new URLSearchParams(location.search).get('token') || '';
 const S = {
-  tl: null, file: '', t: 0, playing: false, pps: 40, sel: null, fx: {}, reqId: 0, undo: [],
+  tl: null, file: '', t: 0, playing: false, pps: 40, sel: null, fx: {}, reqId: 0, undo: [], exportLocked: false,
   drag: null, saveTimer: null, saving: null, lastSaved: '', exactUrl: '', exactT: null, gradeCut: null, dragging: false,
   ver: 0, shownVer: -1, metaTab: null, metaNow: -2, metaItems: [], metaGen: 0, pane: 'sel', edits: 0,  // ver＝保存（と外での直し）の回数、shownVer＝出ている1コマを頼んだときの ver（同じなら最新）
   assetVer: 0,  // 絵・動画のファイルが外で変わった回数（サムネ・テイクの絵の URL に付けて、同じ名前の上書きでも読み直す）
@@ -66,6 +66,7 @@ function paintStatus() {
 const statusIs = (...keys) => keys.some(k => S.statusKey === k || S.statusKey.startsWith(k + '.'));
 // 今の直しをすぐ保存する（Ctrl+S。保存は自動なので、待っている保存を前倒しするだけ）
 function saveNow() {
+  if (S.exportLocked) return;
   if (S.saveTimer) { scheduleSave(0); setStatus($L('st.saving'), 'busy'); return; }
   if (S.saving) { setStatus($L('st.saving'), 'busy'); return; }
   if (S.lastSaved === JSON.stringify(S.tl)) setStatus($L('st.alreadySaved'), 'ok'); else setStatus($L('st.saving'), 'busy');
@@ -77,6 +78,7 @@ async function loadTimeline() {
   const r = await fetch('/api/timeline', { cache: 'no-store' }); const j = await r.json();
   S.proxyStale = !!j.proxyStale;
   S.tl = j.timeline; S.file = j.file; $('file').textContent = S.tl.name || j.file; $('file').title = $t('file.title', { name: S.tl.name || '', file: j.file });
+  if (j.exportLock) setExportLock(j.exportLock);
   $('proxy').hidden = false;
   const src = proxySrc();
   if ($('proxy').getAttribute('src') !== src) { if (src) $('proxy').setAttribute('src', src); else $('proxy').removeAttribute('src'); }
@@ -581,9 +583,52 @@ function select(id, add) {
 }
 
 // ---------- 編集（取り消し・保存） ----------
+// 書き出し中も再生・シーク・スクロールと外部変更の読み込みは止めない。
+function paintExportLock() {
+  const b = $('exportLockToggle');
+  b.textContent = $t(S.exportLocked ? 'ex.unlock' : 'ex.relock');
+  b.title = $t(S.exportLocked ? 'ex.unlockTip' : 'ex.lockTip');
+}
+function setExportLock({ active, locked }) {
+  const was = S.exportLocked;
+  S.exportLocked = locked;
+  $('exportLock').hidden = !active;
+  $('exportLock').classList.toggle('locked', locked);
+  document.body.classList.toggle('exportLocked', locked);
+  paintExportLock();
+  if (was === locked) return;
+  if (locked) {
+    $('ctxMenu')?.remove();
+    $('durMenu').hidden = $('sizeMenu').hidden = true;
+    if (S.drag) { S.drag = null; showSnap(null); buildTimeline(); }
+  }
+  for (const el of document.querySelectorAll('#cutbar,#heads,#inspector,.durWrap,.sizeWrap,#undo,#redo')) el.inert = locked;
+  if (!locked) window.dispatchEvent(new Event('mittler-unlocked'));
+  window.MITTLER_STATE?.refresh();
+}
+$('exportLockToggle').addEventListener('click', async () => {
+  const b = $('exportLockToggle');
+  b.disabled = true;
+  try {
+    const res = await api('/api/export-lock', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ locked: !S.exportLocked }) });
+    if (!res.ok) throw new Error();
+    setExportLock(await res.json());
+  } catch { setStatus($L('ex.lockError'), 'bad'); }
+  finally { b.disabled = false; }
+});
+MITTLER_I18N.onChange(paintExportLock);
+$('exportLockToggle').addEventListener('keydown', e => e.stopPropagation());
+for (const type of ['mousedown', 'click', 'dblclick', 'contextmenu', 'dragstart', 'drop']) {
+  window.addEventListener(type, e => {
+    if (!S.exportLocked || !e.target.closest?.('#laneList,#endZone,#ctxMenu,#assetPreview .btns,#assets .ttsAllBtn')) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+  }, true);
+}
 // クリップの終わりのいちばん後ろ（音のクリップ＝音楽・効果音は入れない：BGM は動画より長いことが多いので）
 const contentEnd = withAudio => OPS.contentEnd(S.tl, withAudio);
 function change(fn, opts = {}) {
+  if (S.exportLocked && !opts.exportResult) return;
   const before = JSON.stringify(S.tl);
   fn();
   // コマに乗っている時刻は n / fps で書く（この操作で変わった値だけ）。動画の外（最後より後ろ）にクリップを置いた・動かした・伸ばした：動画の長さをそこまで伸ばす（同じ1回の取り消しで戻る）
@@ -627,6 +672,7 @@ document.addEventListener('mousedown', e => { if (!e.target.closest('.durWrap'))
 // 外の直しも取り消しの 1 回の単位にする：前は記録に入れていなかったので、外の直しのあとの Ctrl+Z が「自分の最後の直しの前」まで戻り、
 // 外の直しも一緒に黙って消して保存していた（2026-11-12）。今は 1 回目の Ctrl+Z が外の直しだけを戻し（知らせる）、2 回目が自分の直しを戻す
 function undo() {
+  if (S.exportLocked) return;
   const prev = S.undo.pop(); if (!prev) return;
   const ext = typeof prev !== 'string', cur = JSON.stringify(S.tl);
   (S.redo = S.redo || []).push(ext ? { tl: cur, ext: true } : cur);
@@ -638,6 +684,7 @@ function undo() {
   }
 }
 function redo() {
+  if (S.exportLocked) return;
   const next = (S.redo || []).pop(); if (!next) return;
   const ext = typeof next !== 'string', cur = JSON.stringify(S.tl);
   S.undo.push(ext ? { tl: cur, ext: true } : cur);
@@ -1453,6 +1500,13 @@ $('undo').addEventListener('click', undo);
 $('redo').addEventListener('click', redo);
 window.addEventListener('keydown', e => {
   if ($('prefs')?.open) return;
+  if (S.exportLocked && !e.target.closest?.('input,textarea,select')) {
+    const key = e.key.toLowerCase();
+    if (['delete', 'backspace'].includes(key) || (e.altKey && key.startsWith('arrow')) ||
+        ((e.ctrlKey || e.metaKey) && ['k', 'v', 'd', 'z', 'y', 's', 'x'].includes(key))) {
+      e.preventDefault(); return;
+    }
+  }
   // Ctrl+S：保存は自動だが、押したら「何も起きない」にしない（前は VS Code やブラウザに素通しで、何も出なかった）。
   // 待っている保存があればすぐ流す。欄に打っている途中なら、欄から抜けて（＝その値を入れて）から。コードの窓の Ctrl+S（コードの保存）はそちらの決まりのまま
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's' && e.target.id !== 'codeText') {
@@ -1490,6 +1544,7 @@ window.addEventListener('resize', () => { fitScreen(); if (S.tl) { if (S.pps < f
 // 変更通知：タイムライン（自分の保存でなければ読み直す）・エフェクトのコード・スクリプト・素材
 function listen() {
   const es = new EventSource('/api/events');
+  es.addEventListener('export-lock', ev => setExportLock(JSON.parse(ev.data)));
   let timelineRequest = 0;
   es.addEventListener('change', async ev => {
     const kinds = JSON.parse(ev.data).kinds;
