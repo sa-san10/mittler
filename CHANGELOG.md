@@ -3,6 +3,22 @@
 Notable changes to Mittler. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions before 0.9.0 were development builds used by the author and were not published; they are summarized here so the history of each feature is visible.
 
+## [0.19.0] (alpha) - 2026-12-27
+
+### Added
+- Watch the preview, a clip interval or a video take in a full-screen player. Tap the picture to bring back the playback controls and time bar.
+
+### Changed
+- Review takes on a separate screen with a scrollable list. In portrait, 16:9 videos fill the screen width.
+- Slimmer scene tabs, timeline ruler and selection footer leave more room for tracks on phones.
+
+## [0.18.0] (alpha) - 2026-12-27
+
+### Added
+- Render or cancel a preview from your phone. The player switches to the completed video at the current playhead without changing the timeline or the editor's preview.
+- Double-tap a speech or video plan clip to review audio, video and frame takes. Agents can see the take being reviewed. Auditioning leaves the project's active take unchanged.
+- The file menu opens another scene in the current project in a shared tab. Anyone who can access the link can now open sibling scenes, review their takes and start preview renders on the host PC.
+
 ## [0.17.0] (alpha) - 2026-12-26
 
 ### Added

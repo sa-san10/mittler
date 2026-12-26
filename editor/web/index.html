@@ -7,19 +7,29 @@
 <title>Mittler Preview</title>
 <link rel="stylesheet" href="preview.css">
 <script defer src="preview.js"></script>
+<script defer src="player.js"></script>
+<script defer src="review.js"></script>
 </head>
 <body>
-<main>
-  <header><b>Mittler <span>Preview</span></b><small id="status" data-t="read"></small><button id="settings" data-icon="settings"></button></header>
+<main id="editor">
+  <header>
+    <button id="files" data-icon="folder-open"></button>
+    <b>Mittler <span>Preview</span></b><small id="status" data-t="read"></small>
+    <button id="render" data-icon="film" disabled><span data-t="render"></span></button>
+    <button id="settings" data-icon="settings"></button>
+  </header>
   <nav id="tabs"></nav>
   <section id="stage">
     <video id="movie" playsinline preload="auto" disablepictureinpicture></video>
     <img id="still" alt="" hidden>
     <span id="note"></span>
+    <div id="job" hidden><span id="progress" role="status"></span><button id="cancel" data-t="cancel"></button></div>
   </section>
   <input type="range" id="seek" min="0" max="1" step="any" value="0">
   <section id="transport" inert>
-    <div class="clock"><output id="now">00:00.000</output> / <span id="total"></span></div>
+    <div class="clock"><output id="now">00:00.000</output> / <span id="total"></span>
+      <button id="expand" class="expand" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path id="corners" d="M9 4H4V9 M15 4H20V9 M4 15V20H9 M20 15V20H15"/></svg></button>
+    </div>
     <div class="keys">
       <button id="first" data-icon="skip-back"></button>
       <button id="prev" data-icon="step-back"></button>
@@ -36,6 +46,33 @@
   </section>
   <footer id="detail"><div data-t="hint"></div></footer>
 </main>
+<dialog id="fileMenu" aria-labelledby="fileTitle">
+  <div class="heading"><h2 id="fileTitle" data-t="openFile"></h2><button data-icon="x" id="fileClose"></button></div>
+  <p id="project"></p>
+  <div id="fileList"></div>
+  <p id="fileHelp" data-t="filesHelp"></p>
+</dialog>
+<section id="review" aria-labelledby="reviewTitle" hidden>
+  <div class="heading">
+    <button id="reviewClose"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4 M11 5L4 12L11 19"/></svg></button>
+    <h2 id="reviewTitle"></h2>
+  </div>
+  <div id="watch">
+    <div id="player"></div>
+    <div id="controls" hidden>
+      <button id="videoPlay" data-icon="play"></button>
+      <output id="elapsed"></output>
+      <input type="range" id="videoSeek" min="0" max="1" step="any" value="0">
+      <span id="length"></span>
+      <button id="videoSize" class="expand"><svg viewBox="0 0 24 24" aria-hidden="true">
+        <use href="#corners"/><path d="M4 9H9V4 M20 9H15V4 M4 15H9V20 M20 15H15V20"/>
+      </svg></button>
+    </div>
+  </div>
+  <p id="clipInfo"></p>
+  <p id="takeNote" role="status"></p>
+  <div id="takeList"></div>
+</section>
 <dialog id="menu">
   <h2 data-t="settings"></h2>
   <p id="name"></p>

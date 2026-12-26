@@ -2,7 +2,8 @@
 'use strict';
 const fs = require('fs'), path = require('path'), http = require('http'), crypto = require('crypto');
 const control = require('./web_control');
-const { Scene } = require('./web_scene');
+const { Scene, inside } = require('./web_scene');
+const render = require('./web_render');
 const loopback = '127.0.0.1';
 function listenAddress() {
   if (control.testPort) return loopback;
@@ -20,11 +21,19 @@ function tailIP(ip) {
 const scenes = new Map(), viewers = new Map();
 const prefix = '/' + crypto.randomBytes(18).toString('base64url') + '/';
 let address, origin, closing = false;
-const tabs = () => [...scenes.values()].map(s => ({ id: s.id, name: s.name, project: path.basename(s.root), version: s.version, error: !!s.error }));
+const tabs = () => [...scenes.values()].map(s => ({ id: s.id, name: s.name, project: path.basename(s.root),
+  version: s.version, error: !!s.error, job: s.job }));
+const stopping = new Set();
 function stop(id) {
   for (const s of scenes.values()) {
     if (id && s.id !== id) continue;
+    const done = render.cancel(s);
+    if (done) {
+      stopping.add(done);
+      done.finally(() => stopping.delete(done));
+    }
     s.close();
+    s.takeFiles.clear();
     scenes.delete(s.id);
     for (const [key, v] of viewers) if (v.id === s.id) viewers.delete(key);
   }
@@ -32,7 +41,7 @@ function stop(id) {
     closing = true;
     local.close();
     web.close();
-    setTimeout(() => process.exit(), 500);
+    Promise.allSettled(stopping).then(() => setTimeout(() => process.exit(), 500));
   }
 }
 const find = file => [...scenes.values()].find(s => !path.relative(s.file, file));
@@ -68,6 +77,8 @@ function report(s, q) {
   const track = s.model.tracks.find(tr => tr.id === q.track);
   const clip = track?.clips.find(c => c.id === q.clip);
   const frame = Math.min(Math.round(s.model.duration * s.model.fps) - 1, Math.floor(t * s.model.fps + 1e-6));
+  const take = s.takeFiles.get(q.take);
+  const reviewing = take && take.track === track?.id && take.clip === clip?.id ? { group: take.group, id: take.id } : null;
   const prev = viewers.get(q.device);
   if (prev && prev.seq >= q.seq) return;
   if (viewers.size >= 32 && !prev) viewers.delete(viewers.keys().next().value);
@@ -75,16 +86,16 @@ function report(s, q) {
   const same = prev?.id === s.id && prev.frame === frame && prev.version === s.version;
   viewers.set(q.device, { device: q.device, id: s.id, seq: Number(q.seq), time: t, frame,
     version: s.version, playing: q.playing === true, track: track?.id || null,
-    clip: track?.meta ? null : clip?.id || null, metaIndex: clip?.index ?? null,
+    clip: track?.meta ? null : clip?.id || null, metaIndex: clip?.index ?? null, reviewing,
     updated: Date.now(), jpeg: jpeg || (same ? prev.jpeg : null) });
 }
 const files = new Map();
 const editor = path.resolve(__dirname, '../editor');
-for (const name of ['index.html', 'preview.css', 'preview.js']) {
+for (const name of ['index.html', 'preview.css', 'preview.js', 'player.js', 'review.js']) {
   files.set(name, [name.split('.')[1] === 'js' ? 'application/javascript' : 'text/' + name.split('.')[1],
     fs.readFileSync(path.join(editor, 'web', name))]);
 }
-for (const icon of ['play', 'pause', 'skip-back', 'skip-forward', 'step-back', 'step-forward', 'settings', 'eye']) {
+for (const icon of ['play', 'pause', 'skip-back', 'skip-forward', 'step-back', 'step-forward', 'settings', 'eye', 'folder-open', 'film', 'x']) {
   files.set(icon + '.svg', ['image/svg+xml', fs.readFileSync(path.join(editor, 'icons', icon + '.svg'))]);
 }
 for (const lang of ['en', 'ja']) {
@@ -105,13 +116,28 @@ async function route(req, res) {
       (req.headers.origin && req.headers.origin !== origin)) return send(403);
   const name = req.url.slice(prefix.length) || 'index.html';
   if (req.method === 'POST') {
-    if (req.headers.origin !== origin || !['position', 'stop'].includes(name)) return send(403);
-    const q = await control.body(req, name === 'stop' ? 512 : 400000);
+    if (req.headers.origin !== origin || !['position', 'stop', 'open', 'render', 'cancel', 'takes'].includes(name)) return send(403);
+    const q = await control.body(req, name === 'position' ? 400000 : 4096);
     const s = scenes.get(q.id);
     if (!s) return send(404);
     if (name === 'position') report(s, q);
-    else if (req.headers['x-mittler-preview'] === 'stop') stop(q.all === true ? null : s.id);
-    else return send(403);
+    else if (req.headers['x-mittler-preview'] !== name) return send(403);
+    else if (name === 'stop') stop(q.all === true ? null : s.id);
+    else if (name === 'open') {
+      // Resolve only an entry in the current project's freshly enumerated directory.
+      const entry = s.projectFiles().find(f => f.key === q.key);
+      const file = entry && inside(s.root, entry.name);
+      if (!file) return send(404);
+      const next = find(file) || new Scene(file, s.local);
+      scenes.set(next.id, next);
+      return send(200, { id: next.id, tabs: tabs() });
+    } else if (name === 'cancel') render.cancel(s);
+    else {
+      s.refresh();
+      if (q.version !== s.version) return send(409);
+      if (name === 'takes') return send(200, s.takes(q.track, q.clip));
+      if (name === 'render' && !render.start(s)) return send(429);
+    }
     return send(200, tabs());
   }
   if (!['GET', 'HEAD'].includes(req.method)) return send(405);
@@ -122,7 +148,9 @@ async function route(req, res) {
   if (name === 'tabs') return send(200, tabs());
   const [id, op, key] = name.split('/');
   const s = scenes.get(id);
+  if (s && op === 'files') return send(200, s.projectFiles().map(f => ({ ...f, id: find(path.join(s.root, f.name))?.id })));
   if (!s || s.error) return send(404);
+  if (op === 'take' || op === 'converted') return s.take(req, res, key, op === 'converted');
   if (op === 'timeline') return send(200, s.model);
   if (op === 'media') return s.stream(req, res, key);
   if (op === 'still' && !s.movie && /^\d+$/.test(key)) {

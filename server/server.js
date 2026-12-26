@@ -1732,7 +1732,9 @@ function start(opts) {
         try {
           const { action } = JSON.parse((await readBody(req, 1024)).toString());
           if (!['start', 'stop', 'list'].includes(action)) return send(res, 400, { ok: false });
-          const r = await require('./web_control').command(action, timelineFile, renderer.local || opts.local);
+          const r = await require('./web_control').command(action, timelineFile, {
+            ...(renderer.local || opts.local), cacheDir: cacheEnv.MITTLER_CACHE_DIR
+          });
           return send(res, 200, { ok: r.ok, current: r.current, localOnly: r.localOnly,
             url: r.current ? r.url : null, count: r.scenes?.length || 0 });
         } catch { return send(res, 503, { ok: false }); }

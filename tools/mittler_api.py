@@ -358,6 +358,7 @@ def web_preview(a, timeline):
     if action == 'start':
         try:
             settings = json.loads((state_dir(timeline.parent) / 'env.json').read_text(encoding='utf-8'))
+            env['MITTLER_WEB_CACHE_DIR'] = settings.get('cache_dir') or ''
             if settings.get('render_python'):
                 env['MITTLER_WEB_PYTHON'] = settings['render_python']
                 env['MITTLER_WEB_FFMPEG_DIR'] = settings.get('ffmpeg_dir') or ''

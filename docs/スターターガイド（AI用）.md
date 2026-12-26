@@ -16,6 +16,8 @@
 
 ## 依頼を受けたら
 
+Webプレビューのリンクを渡すと、同じ作品直下の他のシーン、未採用テイクも閲覧でき、配信 PC でプレビューを書き出せます。スマホで試しているテイクは `viewers[].reviewing` に入ります。確認だけでは作品の `activeTake` は変わりません。採用は明示的な指示があるときだけ行います。
+
 スマホからの指示では `python .mittler/api.py . web-preview list --json` で閲覧中のシーンを確かめ、担当ファイルを指定して `web-preview state --frame --json` で選択・再生位置・表示画像を取得します。起動・停止と接続診断は `docs/Webプレビュー.md` を参照してください。公開中で `localOnly: false` でもページがタイムアウトするときは、配信 PC のタスクトレイで Tailscale の **Allow incoming connections** を確認します。
 
 - **動画化予定への共通プロンプトの一括流し込みは禁止です。** `video.prompt` を書く前に `docs/AI/動画化.md` を読み、カットごとに指定された実画像を開きます。開始画像（`start_frame.src`）の状態から続く動きを個別に書き、参照文も含めて矛盾のあるカットは生成しません。

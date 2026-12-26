@@ -169,6 +169,7 @@ def part_build(work, given):
     check(all(f'Extension="{x}"' in types for x in exts), f'[Content_Types].xml に入れたファイルの拡張子が全部ある（{len(exts)} 種類）')
     must = ['extension/extension.js', 'extension/extension_setup.js', 'extension/server/server.js', 'extension/server/project_env.js', 'extension/editor/index.html',
             'extension/server/web_server.js', 'extension/server/web_control.js', 'extension/server/web_scene.js', 'extension/docs/Webプレビュー.md',
+            'extension/server/web_render.js', 'extension/editor/web/review.js', 'extension/editor/web/player.js',
             'extension/editor/web/index.html', 'extension/editor/web/preview.js', 'extension/editor/web/preview.css', 'extension/editor/web-preview.js', 'extension/editor/preview-qr.js',
             'extension/pyengine/mittler/__main__.py', 'extension/pyengine/mittler/setlist.py', 'extension/docs/セットリスト.md', 'extension/pyengine/ccpy/__init__.py', 'extension/effects_lib/common/subtitle.py', 'extension/tools/new_project.js',
             'extension/tools/mittler_state.py', 'extension/tools/mittler_api.py', 'extension/tools/cc_state.py', 'extension/templates/project/AGENTS.md', 'extension/templates/state/hook.py',

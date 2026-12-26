@@ -1,5 +1,7 @@
 # {{TITLE}}（Mittler の作品）
 
+Webプレビューでは、同じ作品のシーンを追加で開き、プレビューを書き出し、ダブルタップでテイクを確認できます。`viewers[].reviewing` は試聴・閲覧中のテイクです。閲覧を採用指示と扱わないでください。
+
 スマホで選んだ箇所の確認には `python .mittler/api.py . web-preview list --json` と `python .mittler/api.py talk.cut.json web-preview state --frame --json` を使います。担当ファイル名に置き換えてください。ページがタイムアウトするときは `localOnly` と配信 PC の Tailscale の **Allow incoming connections** を確認します。起動・終了と接続診断は `docs/Webプレビュー.md` を参照してください。
 
 Mittler（VS Code の拡張機能として動作する動画エディタ）の作品フォルダです（{{DATE}} 作成）。返答はユーザーの言語で、簡潔に書いてください。

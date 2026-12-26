@@ -5,7 +5,7 @@ const memory = new Map(), pointers = new Map();
 const device = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
 const locale = navigator.language.startsWith('ja') ? 'ja' : 'en';
 let dict, tabs = [], data, view, ended = false, seq = 0, epoch = 0, requestStill, lastSend = 0;
-let lastRuler, lastTabs, animation, gesture, polling = false, snapshotAt = -1;
+let lastRuler, lastTabs, animation, gesture, polling = false, snapshotAt = -1, reviewing = null;
 const t = name => dict['web.' + name];
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const frame = () => Math.min(Math.round(data.duration * data.fps) - 1, Math.floor(view.time * data.fps + 1e-6));
@@ -42,7 +42,7 @@ function report(image = false, leave = false) {
   if (!data || ended) return;
   lastSend = performance.now();
   const body = JSON.stringify({ device, seq: ++seq, id: data.id, version: data.version, time: view.time,
-    playing: !movie.paused, clip: view.clip, track: view.track, jpeg: image ? snapshot() : undefined, leave });
+    playing: !movie.paused, clip: view.clip, track: view.track, take: reviewing, jpeg: image ? snapshot() : undefined, leave });
   fetch('position', { method: 'POST', body, keepalive: leave }).catch(() => {});
 }
 function selection() {
@@ -59,7 +59,14 @@ function selection() {
     if (c) line.append(element('time', time(c.start) + ' – ' + time(c.start + c.dur)));
   }
   $('detail').replaceChildren(line);
-  if (c) $('detail').append(element('p', c.label));
+  if (c) {
+    $('detail').append(element('p', c.label));
+    if (hasTakes(c)) {
+      const button = element('button', t('takes'));
+      button.onclick = () => reviewClip(tr, c);
+      $('detail').append(button);
+    }
+  }
 }
 function rows() {
   const fragment = document.createDocumentFragment();
@@ -190,7 +197,7 @@ movie.onloadedmetadata = () => {
   $('note').textContent = Math.abs(movie.duration - data.duration) > 1 / data.fps ? t('range') : '';
   movie.currentTime = view.time;
 };
-$('stage').onclick = $('play').onclick = toggle;
+$('play').onclick = toggle;
 seekBar.oninput = () => seek(+seekBar.value);
 $('first').onclick = () => seek(0);
 $('last').onclick = () => seek((Math.round(data.duration * data.fps) - 1) / data.fps);
@@ -220,7 +227,8 @@ timeline.onpointermove = e => {
   if (g.mode === 'scroll') $('rows').scrollTop = g.top - dy;
   if (g.mode === 'seek') seek(g.time - dx / view.pps, false);
 };
-timeline.onpointercancel = e => pointers.delete(e.pointerId);
+let tapped;
+timeline.onpointercancel = e => { tapped = null; pointers.delete(e.pointerId); };
 timeline.onpointerup = e => {
   if (!pointers.delete(e.pointerId) || pointers.size) return;
   if (!gesture.mode) {
@@ -232,11 +240,17 @@ timeline.onpointerup = e => {
       seek(view.time + (e.clientX - r.left - r.width / 2) / view.pps, false);
     }
     selection();
-  }
+    const now = performance.now();
+    if (view.clip && tapped?.button === b && now - tapped.time <= 400) {
+      const tr = data.tracks.find(x => x.id === view.track);
+      reviewClip(tr, tr.clips.find(c => c.id === view.clip));
+      tapped = null;
+    } else tapped = view.clip ? { button: b, time: now } : null;
+  } else tapped = null;
   report(movie.paused);
 };
 function showTabs() {
-  const key = JSON.stringify(tabs) + data?.id;
+  const key = JSON.stringify(tabs.map(s => s.id)) + data?.id;
   if (lastTabs === key) return;
   lastTabs = key;
   $('tabs').replaceChildren(...tabs.map(s => {
@@ -253,6 +267,9 @@ async function loadScene(s) {
   try {
     const model = await get(s.id + '/timeline');
     if (tag !== epoch) return;
+    reviewing = null;
+    tapped = null;
+    screenBack(true);
     pointers.clear();
     movie.pause();
     if (data) {
@@ -267,7 +284,7 @@ async function loadScene(s) {
     $('name').textContent = s.name;
     $('total').textContent = time(data.duration);
     seekBar.max = data.duration;
-    $('play').disabled = !data.video;
+    $('expand').disabled = $('play').disabled = !data.video;
     $('note').textContent = t(data.video ? 'loading' : data.stale ? 'stale' : 'still');
     movie.hidden = !data.video;
     still.hidden = true;
@@ -278,6 +295,7 @@ async function loadScene(s) {
     if (!data.video) drawStill();
     playIcon();
     showTabs();
+    showJob();
     rows();
     report();
   } catch { if (tag === epoch) $('note').textContent = t('failed'); }
@@ -287,6 +305,8 @@ function end() {
   epoch++;
   movie.pause();
   $('menu').close();
+  $('fileMenu').close();
+  screenBack(true);
   $('end').hidden = false;
 }
 async function refresh(list) {
@@ -295,6 +315,7 @@ async function refresh(list) {
   if (!tabs.length) return end();
   const current = tabs.find(s => s.id === data?.id) || tabs[0];
   showTabs();
+  showJob();
   if (current.error) {
     movie.pause();
     $('note').textContent = t('failed');
@@ -327,17 +348,24 @@ async function stop(all) {
 $('stop').onclick = () => stop(false);
 $('all').onclick = () => stop(true);
 window.onpagehide = () => report(false, true);
-document.addEventListener('visibilitychange', () => { if (document.hidden) movie.pause(); else poll(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    movie.pause();
+    $('player').querySelector('video,audio')?.pause();
+  } else poll();
+});
 
 async function init() {
   $('transport').inert = timeline.inert = true;
   dict = await get(locale + '.json');
   document.documentElement.lang = locale;
   document.querySelectorAll('[data-t]').forEach(el => { el.textContent = t(el.dataset.t); });
-  document.querySelectorAll('[data-icon]').forEach(b => icon(b));
+  document.querySelectorAll('[data-icon]').forEach(b => icon(b, b.dataset.icon === 'x' ? 'close' : b.id));
+  for (const id of ['expand', 'reviewClose']) $(id).setAttribute('aria-label', t(id));
+  sizeLabel();
   for (const id of ['zoomIn', 'zoomOut', 'tabs', 'seek']) $(id).setAttribute('aria-label', t(id === 'seek' ? 'time' : id));
   await poll();
   setInterval(poll, 1500);
   setInterval(() => { if (!document.hidden && performance.now() - lastSend > 1800) report(); }, 2000);
 }
-init();
+window.addEventListener('DOMContentLoaded', init);

@@ -31,7 +31,7 @@ Mittler does not run in folders that VS Code has not trusted (Restricted Mode). 
 
 ## What It Can Do
 
-**Web preview** opens a portrait, read-only player over Tailscale. Scan the QR code in the editor or run `python .mittler/api.py talk.cut.json web-preview start`. Select a clip on the phone, then use `web-preview state --frame` to check the selection and paused image. Anyone with network access and the link can view and stop all shared scenes. [Web preview guide (Japanese)](docs/Webプレビュー.md)
+**Web preview** opens a portrait player over Tailscale. Scan the QR code in the editor or run `python .mittler/api.py talk.cut.json web-preview start`. On the phone, use the folder menu to open another scene in a tab, tap **Render preview** to create a playback copy, or double-tap a speech or video plan clip to review takes. The timeline and active takes stay unchanged. Agents can use `web-preview state --frame` to inspect the selection and paused image. Anyone with network access and the link can open other scenes in the shared projects, review takes, render previews and stop sharing. [Web preview guide (Japanese)](docs/Webプレビュー.md)
 
 If the page times out, check that both devices are on the same tailnet. On the Windows PC hosting the preview, right-click the Tailscale tray icon and check [Allow incoming connections](https://tailscale.com/docs/features/client/manage-preferences?tab=windows). This setting applies to all incoming connections permitted by your tailnet policy.
 

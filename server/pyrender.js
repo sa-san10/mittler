@@ -35,16 +35,9 @@ function checkPython(v) {
 // opts: { project, timelineName, render: { python }（タイムラインの render）, defaultPython（タイムラインに render.python が無いときの既定）,
 //         defaultFfmpegDirs（PC の設定の ffmpegDir が無いときに探すフォルダ。既定値は server/defaults.js）,
 //         local: { python, ffmpegDir }（PC ごとの設定。空でもよい）, log }
-function start(opts) {
-  const { project, timelineName, render = {}, log = () => { } } = opts;
+function localProbe(opts) {
+  const { render = {}, log = () => { } } = opts;
   const hint = opts.local || {};
-  let local = null;  // 描く python が決まったら { python, ffmpegDir }
-  const st = { ready: false, error: '', note: '', proc: null, port: 0, dead: false, launches: 0 };
-
-  // ffmpeg・ffprobe（1コマ目の絵・長さ・再生用の動画。手元のサーバーも使う）
-  function usePath(l) {
-    if (l && l.ffmpegDir && !String(process.env.PATH).split(path.delimiter).includes(l.ffmpegDir)) process.env.PATH = l.ffmpegDir + path.delimiter + process.env.PATH;
-  }
 
   // 描く python を決める。設定の python はそのまま使う。無ければ、順に試して import できたものを使う（結果は覚えておく。見つからなかったときは 5 分たったらもう一度）
   // タイムラインの render.python：PC の設定があればそちらが勝つ（違えばログで知らせる）。設定が無ければ、確かめて（checkPython）通ったものだけ候補にする
@@ -85,12 +78,25 @@ function start(opts) {
       return null;
     })().then(r => { probe = r; probeAt = Date.now(); return r; });
   }
-  async function ensure() {
-    if (local) return local;
+  return async () => {
     const l = await findLocal();
     if (!l) throw KE('srv.py.noRenderPython');
     if (l.error) throw l.error;
-    local = l; usePath(l); log(`描く python：${l.python}（${l.from}）${l.ffmpegDir ? `（ffmpeg：${l.ffmpegDir}）` : ''}`);
+    return l;
+  };
+}
+
+function start(opts) {
+  const { project, timelineName, log = () => { } } = opts;
+  const probe = localProbe(opts);
+  let local = null;
+  const st = { ready: false, error: '', note: '', proc: null, port: 0, dead: false, launches: 0 };
+  async function ensure() {
+    if (local) return local;
+    const l = await probe();
+    local = l;
+    if (l.ffmpegDir && !String(process.env.PATH).split(path.delimiter).includes(l.ffmpegDir)) process.env.PATH = l.ffmpegDir + path.delimiter + process.env.PATH;
+    log(`描く python：${l.python}（${l.from}）${l.ffmpegDir ? `（ffmpeg：${l.ffmpegDir}）` : ''}`);
     return local;
   }
 
@@ -244,4 +250,4 @@ function start(opts) {
   };
 }
 
-module.exports = { start, checkPython };
+module.exports = { start, checkPython, localProbe };

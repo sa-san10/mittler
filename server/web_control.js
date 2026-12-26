@@ -80,7 +80,8 @@ async function command(action, file, local, image = false) {
 module.exports = { command, listen, body, testPort };
 if (require.main === module) {
   const [action, file, image] = process.argv.slice(2);
-  const local = { python: process.env.MITTLER_WEB_PYTHON, ffmpegDir: process.env.MITTLER_WEB_FFMPEG_DIR };
+  const local = { python: process.env.MITTLER_WEB_PYTHON, ffmpegDir: process.env.MITTLER_WEB_FFMPEG_DIR,
+    cacheDir: process.env.MITTLER_WEB_CACHE_DIR };
   if (local.python && require('./pyrender').checkPython(local.python)) delete local.python;
   command(action, file, local, image === 'image').then(result => {
     process.stdout.write(JSON.stringify(result));
